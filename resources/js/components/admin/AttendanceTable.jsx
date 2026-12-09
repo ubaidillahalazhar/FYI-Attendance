@@ -1,0 +1,128 @@
+import React from 'react';
+import StatusBadge from '../common/StatusBadge';
+import { ATTENDANCE_HEADERS } from '../../utils/exportExcel';
+
+const NAME_COL = 2; // index of 'Employee Name' in ATTENDANCE_HEADERS: stays visible on horizontal scroll
+
+export default function AttendanceTable({ records, onSelectEmployee, onResetFilters }) {
+  return (
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="custom-scrollbar max-h-[65vh] overflow-auto">
+        <table className="min-w-max border-separate border-spacing-0 text-left text-sm tabular-nums">
+          <thead>
+            <tr>
+              {ATTENDANCE_HEADERS.map((header, i) => (
+                <th
+                  key={header}
+                  scope="col"
+                  className={`sticky top-0 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-600 ${
+                    i === NAME_COL ? 'left-0 z-20 border-r' : 'z-10'
+                  }`}
+                >
+                  {header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+
+          <tbody className="bg-white [&_td]:border-b [&_td]:border-slate-100">
+            {records.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={ATTENDANCE_HEADERS.length}
+                  className="px-6 py-12 text-left text-sm text-slate-600 sm:text-center"
+                >
+                  <p className="font-medium text-slate-700">No attendance records found.</p>
+                  {onResetFilters ? (
+                    <button
+                      type="button"
+                      onClick={onResetFilters}
+                      className="mt-3 inline-flex min-h-[44px] items-center rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 transition-colors duration-200 hover:bg-slate-100"
+                    >
+                      Clear filters
+                    </button>
+                  ) : (
+                    <p className="mt-1">Records appear here once peserta clock in.</p>
+                  )}
+                </td>
+              </tr>
+            ) : (
+              records.map((row, index) => (
+                <tr key={row.id} className="group">
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 text-slate-500">{index + 1}</td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium text-slate-700">
+                    {row.employeeNo}
+                  </td>
+                  <td className="sticky left-0 z-[1] whitespace-nowrap border-r bg-white px-4 py-3 group-hover:bg-accent-50">
+                    <button
+                      type="button"
+                      onClick={() => onSelectEmployee(row.employeeId)}
+                      className="rounded font-semibold text-accent-700 underline decoration-accent-300 underline-offset-2 transition-colors duration-200 hover:text-brand-900 hover:decoration-brand-900"
+                    >
+                      {row.employeeName}
+                    </button>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-700">
+                    {row.date}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 text-slate-700">{row.position}</td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 text-slate-700">{row.shiftName}</td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    {row.shiftIn}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    {row.shiftOut}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-semibold text-slate-900">
+                    {row.actualIn || '-'}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-semibold text-slate-900">
+                    {row.actualOut || '-'}
+                  </td>
+                  <td
+                    className={`whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium ${
+                      row.minuteIn > 0 ? 'text-amber-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    {row.minuteIn > 0 ? `+${row.minuteIn}` : row.minuteIn}
+                  </td>
+                  <td
+                    className={`whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium ${
+                      row.minuteOut < 0 ? 'text-rose-600' : 'text-slate-700'
+                    }`}
+                  >
+                    {row.minuteOut > 0 ? `+${row.minuteOut}` : row.minuteOut}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-700">
+                    {row.actualWorkingMinute}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-500">
+                    {row.shiftScheduleMinute}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60">
+                    <StatusBadge status={row.remark} />
+                  </td>
+                  <td className="max-w-xs truncate px-4 py-3 group-hover:bg-accent-50/60 text-slate-600" title={row.overtimeReason}>
+                    {row.overtimeReason || '-'}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    {row.overtimeStart || '-'}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    {row.overtimeEnd || '-'}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium text-accent-700">
+                    {row.overtimeMinutes}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-semibold text-accent-800">
+                    {Number(row.overtimeHours).toFixed(2)}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

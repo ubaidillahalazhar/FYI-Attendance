@@ -1,8 +1,8 @@
 # GeoAttend HR — Web-Based Attendance System with Geofencing
 
-Full-stack modular prototype & starter architecture built with:
-- **Frontend:** React.js (Vite), Tailwind CSS, Lucide Icons
-- **Backend:** Laravel 12 REST API (Service-Repository pattern, Haversine Geofencing validation)
+Satu aplikasi Laravel yang juga menyajikan frontend React:
+- **Frontend:** React.js + Tailwind CSS + Lucide Icons, di `resources/js` (di-bundle oleh Vite lewat `laravel-vite-plugin`)
+- **Backend:** Laravel 12 REST API (Haversine Geofencing validation)
 - **Database:** PostgreSQL 16
 
 ---
@@ -10,29 +10,33 @@ Full-stack modular prototype & starter architecture built with:
 ## Struktur Folder
 
 ```text
-geoattend-hr/
-├── docker-compose.yml            # PostgreSQL 16 + pgAdmin container
+FYI-Attendance/
+├── app/
+│   ├── Http/Controllers/Api/     # AttendanceController, OvertimeController, EmployeeController, AuthController
+│   ├── Http/Resources/           # AttendanceReportResource (mapping 20 kolom tabel)
+│   ├── Models/                   # Employee, Shift, Attendance, OvertimeRequest, User
+│   └── Services/                 # GeofenceService, AttendanceCalculatorService
+├── config/geofence.php           # Koordinat kantor & radius (meter)
 ├── database/
+│   ├── migrations/               # Migrasi tabel PostgreSQL
+│   ├── seeders/                  # Seeder karyawan, shift, akun login, & riwayat absensi 1 bulan
 │   └── schema.sql                # Raw PostgreSQL DDL + sample data
-├── frontend/                     # React.js + Vite + Tailwind CSS
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── common/           # TopModeBar, StatusBadge
-│   │   │   ├── employee/         # EmployeeView, AttendanceHistoryModal, OvertimeRequestModal
-│   │   │   └── admin/            # AdminView, AdminSidebar, AttendanceTable, EmployeeProfileDrawer
-│   │   ├── data/                 # Mock data (untuk mode demo / fallback tanpa backend)
-│   │   ├── services/             # API client (Axios/Fetch ke Laravel API)
+├── resources/
+│   ├── js/                       # Frontend React
+│   │   ├── main.jsx              # Entry Vite
+│   │   ├── components/           # common/, employee/, admin/
+│   │   ├── data/                 # Mock data (mode demo)
+│   │   ├── services/api.js       # API client (fetch ke /api)
 │   │   └── utils/                # Geofence Haversine, Time Calculator, Excel Exporter
-└── backend/                      # Laravel REST API (PostgreSQL)
-    ├── app/
-    │   ├── Http/Controllers/Api/ # AttendanceController, OvertimeController, EmployeeController
-    │   ├── Http/Resources/       # AttendanceReportResource (mapping 20 kolom tabel)
-    │   ├── Models/               # Employee, Shift, Attendance, OvertimeRequest
-    │   └── Services/             # GeofenceService, AttendanceCalculatorService
-    ├── config/geofence.php       # Koordinat kantor & radius (meter)
-    ├── database/migrations/      # Migrasi tabel PostgreSQL
-    ├── database/seeders/         # Seeder data karyawan, shift, & riwayat absensi 1 bulan
-    └── routes/api.php            # Definisi endpoint REST API
+│   ├── css/app.css               # Tailwind
+│   └── views/app.blade.php       # Halaman yang memuat React
+├── routes/
+│   ├── api.php                   # Endpoint REST API
+│   └── web.php                   # "/" → app.blade.php
+├── tests/                        # PHPUnit
+├── docker-compose.yml            # PostgreSQL 16 + pgAdmin container
+├── package.json  vite.config.js  tailwind.config.js
+└── composer.json
 ```
 
 ---
@@ -55,35 +59,31 @@ Buat database bernama `geoattend_hr`, lalu jalankan migrasi Laravel (langkah 2: 
 
 ---
 
-### 2. Setup Backend (Laravel API)
+### 2. Setup Aplikasi
 
-Pastikan database PostgreSQL `geoattend_hr` (dan `geoattend_hr_test` untuk `php artisan test`) sudah dibuat.
+Butuh PHP 8.4+, Composer, dan Node.js. Pastikan database `geoattend_hr` (dan `geoattend_hr_test` untuk `php artisan test`) sudah dibuat.
 
 ```bash
-cd backend
 composer install
-cp .env.example .env      # sesuaikan koneksi PostgreSQL & koordinat kantor
+npm install
+cp .env.example .env      # sesuaikan koneksi PostgreSQL & koordinat kantor (OFFICE_*)
 php artisan key:generate
 php artisan migrate --seed
-php artisan serve
 ```
-API akan aktif di `http://localhost:8000/api`.
 
----
-
-### 3. Setup Frontend (React.js + Vite + Tailwind CSS)
-
+**Development** (dua terminal, atau `composer run dev` untuk menjalankan semuanya sekaligus):
 ```bash
-cd frontend
-cp .env.example .env
-npm install
-npm run dev
+php artisan serve         # http://localhost:8000
+npm run dev               # Vite dev server (hot reload React)
 ```
-Aplikasi frontend akan berjalan di `http://localhost:5173`.
+Buka `http://localhost:8000`. Halaman dan API (`/api`) ada di alamat yang sama.
+
+**Production:** `npm run build` (hasilnya di `public/build`), lalu cukup jalankan Laravel.
 
 > **Catatan Mode Demo vs Mode API:**
-> Di file `frontend/.env`, variabel `VITE_USE_MOCK=true` diaktifkan secara default agar Anda bisa langsung mencoba seluruh UI/UX (termasuk *Clock In/Out*, simulasi *Geofence*, *Request Overtime*, dan *Export Excel*) bahkan sebelum menjalankan backend Laravel.
-> Halaman login hanya berfungsi dengan `VITE_USE_MOCK=false`; setel nilai itu ketika backend Laravel + PostgreSQL sudah berjalan di `http://localhost:8000`.
+> `VITE_USE_MOCK=true` di `.env` menjalankan UI dengan data mock tanpa memanggil API (login dilewati). Default `false`: login dan data memakai Laravel + PostgreSQL.
+> Koordinat kantor untuk frontend (`VITE_OFFICE_*`) otomatis diambil dari `OFFICE_*`, jadi cukup diubah di satu tempat.
+> Setelah mengubah variabel `VITE_*`, jalankan ulang `npm run dev` / `npm run build`.
 
 ---
 

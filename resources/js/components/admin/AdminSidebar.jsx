@@ -1,0 +1,94 @@
+import React from 'react';
+import { LayoutDashboard, Users, CalendarCheck, Clock, MapPin } from 'lucide-react';
+import { OFFICE_COORDS } from '../../utils/geofenceUtils';
+
+// ponytail: no "Payroll Exports" page; Report's month filter + Export to Excel covers it.
+export const NAV_ITEMS = [
+  { id: 'report', label: 'Attendance Report', icon: CalendarCheck },
+  { id: 'employees', label: 'Peserta Directory', icon: Users },
+  { id: 'overtime', label: 'Overtime Approvals', icon: Clock },
+  { id: 'geofence', label: 'Geofence Zone', icon: MapPin },
+];
+
+export default function AdminSidebar({ page, onNavigate, totalEmployees, totalRecords }) {
+  return (
+    <>
+      {/* < lg: horizontal tabs so navigation never disappears */}
+      <nav
+        aria-label="HR sections"
+        className="custom-scrollbar sticky top-[61px] z-30 flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 lg:hidden"
+      >
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = item.id === page;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`flex min-h-[44px] shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors duration-200 ${
+                active ? 'bg-brand-900 text-white' : 'text-slate-600 hover:bg-accent-50'
+              }`}
+            >
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {item.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white lg:sticky lg:top-[61px] lg:flex lg:h-[calc(100vh-61px)] lg:flex-col">
+        <div className="p-5">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <LayoutDashboard className="h-3.5 w-3.5 text-accent-600" aria-hidden="true" />
+            <span>HR Administration</span>
+          </div>
+
+          <nav aria-label="HR sections" className="mt-4 space-y-1">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const active = item.id === page;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`relative flex min-h-[44px] w-full items-center gap-3 rounded-xl px-3.5 text-sm font-medium transition-colors duration-200 ${
+                    active
+                      ? 'bg-brand-900 text-white shadow-sm'
+                      : 'text-slate-600 hover:bg-accent-50 hover:text-brand-900'
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute inset-y-2 left-0 w-1 rounded-r bg-accent-400" aria-hidden="true" />
+                  )}
+                  <Icon
+                    className={`h-4 w-4 ${active ? 'text-accent-400' : 'text-slate-400'}`}
+                    aria-hidden="true"
+                  />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="mt-auto border-t border-slate-200 p-5">
+          <div className="rounded-xl bg-brand-50 p-3.5">
+            <p className="text-xs font-semibold text-brand-900">Active Geofence Policy</p>
+            <p className="mt-1 text-xs text-slate-600">
+              Office Radius:{' '}
+              <span className="font-semibold text-accent-700">{OFFICE_COORDS.radiusMeters} meters</span>
+            </p>
+            <div className="mt-3 flex items-center justify-between border-t border-brand-100 pt-2.5 text-xs text-slate-600">
+              <span>{totalEmployees} Peserta</span>
+              <span>{totalRecords} Logs</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}

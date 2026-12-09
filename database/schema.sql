@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS employees (
     email VARCHAR(150) UNIQUE NOT NULL,
     position VARCHAR(120) NOT NULL,
     department VARCHAR(120) NOT NULL,
+    employment_type VARCHAR(20) NOT NULL DEFAULT 'Outsourcing', -- 'Outsourcing' | 'Magang'
     shift_id BIGINT NOT NULL REFERENCES shifts(id) ON DELETE RESTRICT,
     avatar_initials VARCHAR(5),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
@@ -76,11 +77,11 @@ INSERT INTO shifts (name, shift_in, shift_out, schedule_minutes) VALUES
 ('Mid Shift B', '09:00:00', '18:00:00', 540)
 ON CONFLICT DO NOTHING;
 
-INSERT INTO employees (employee_no, name, email, position, department, shift_id, avatar_initials) VALUES
-('EMP-2024-001', 'Budi Santoso', 'budi.santoso@company.co.id', 'Senior Frontend Engineer', 'Engineering', 1, 'BS'),
-('EMP-2024-002', 'Siti Rahmawati', 'siti.rahmawati@company.co.id', 'UI/UX Designer', 'Product Design', 1, 'SR'),
-('EMP-2024-003', 'Andi Pratama', 'andi.pratama@company.co.id', 'Backend Developer', 'Engineering', 2, 'AP'),
-('EMP-2024-004', 'Dewi Lestari', 'dewi.lestari@company.co.id', 'HR Operations Specialist', 'Human Resources', 1, 'DL'),
-('EMP-2024-005', 'Reza Mahendra', 'reza.mahendra@company.co.id', 'Production Supervisor', 'Operations', 2, 'RM'),
-('EMP-2024-006', 'Nadia Kusuma', 'nadia.kusuma@company.co.id', 'QA Automation Engineer', 'Engineering', 3, 'NK')
+INSERT INTO employees (employee_no, name, email, position, department, employment_type, shift_id, avatar_initials) VALUES
+('EMP-2024-001', 'Budi Santoso', 'budi.santoso@company.co.id', 'Senior Frontend Engineer', 'Engineering', 'Outsourcing', 1, 'BS'),
+('EMP-2024-002', 'Siti Rahmawati', 'siti.rahmawati@company.co.id', 'UI/UX Design Intern', 'Product Design', 'Magang', 1, 'SR'),
+('EMP-2024-003', 'Andi Pratama', 'andi.pratama@company.co.id', 'Backend Developer', 'Engineering', 'Outsourcing', 2, 'AP'),
+('EMP-2024-004', 'Dewi Lestari', 'dewi.lestari@company.co.id', 'HR Operations Specialist', 'Human Resources', 'Outsourcing', 1, 'DL'),
+('EMP-2024-005', 'Reza Mahendra', 'reza.mahendra@company.co.id', 'Production Supervisor', 'Operations', 'Outsourcing', 2, 'RM'),
+('EMP-2024-006', 'Nadia Kusuma', 'nadia.kusuma@company.co.id', 'QA Intern', 'Engineering', 'Magang', 3, 'NK')
 ON CONFLICT (employee_no) DO NOTHING;
