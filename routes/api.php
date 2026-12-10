@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
@@ -29,4 +30,10 @@ Route::middleware(['auth:sanctum', 'can:hr'])->group(function () {
     Route::patch('/overtime-requests/{overtimeRequest}/status', [OvertimeController::class, 'updateStatus']);
     Route::get('/admin/attendance-report', [AttendanceController::class, 'adminReport']);
     Route::get('/admin/attendance-report/export', [AttendanceController::class, 'exportCsv']);
+
+    // Account Settings CRUD
+    Route::get('/accounts', [AccountController::class, 'index']);
+    Route::post('/accounts', [AccountController::class, 'store']);
+    Route::put('/accounts/{user}', [AccountController::class, 'update']);
+    Route::delete('/accounts/{user}', [AccountController::class, 'destroy']);
 });

@@ -108,5 +108,37 @@ export const attendanceApi = {
       }),
     });
   },
+};
 
+export const accountApi = {
+  list: () => request('/accounts'),
+
+  create: ({ employeeId, employeeName, email, password, role }) =>
+    request('/accounts', {
+      method: 'POST',
+      body: JSON.stringify({
+        employee_id: employeeId || null,
+        employee_name: employeeName,
+        email,
+        password,
+        role,
+      }),
+    }),
+
+  update: (id, { employeeId, employeeName, email, password, role }) =>
+    request(`/accounts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        employee_id: employeeId || null,
+        employee_name: employeeName,
+        email,
+        password: password || null,
+        role,
+      }),
+    }),
+
+  remove: (id) =>
+    request(`/accounts/${id}`, {
+      method: 'DELETE',
+    }),
 };

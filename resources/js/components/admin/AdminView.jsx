@@ -14,6 +14,7 @@ import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import OvertimeApprovals from './OvertimeApprovals';
+import AccountSettings from './AccountSettings';
 import StatusBadge from '../common/StatusBadge';
 import PageHeader from '../common/PageHeader';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
@@ -425,6 +426,8 @@ export default function AdminView({ employees, records }) {
             </div>
           </>
         )}
+
+        {page === 'accounts' && <AccountSettings employees={employees} />}
       </main>
 
       <EmployeeProfileDrawer
