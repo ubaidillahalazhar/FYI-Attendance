@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\Shift;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class AccountController extends Controller
@@ -21,6 +24,7 @@ class AccountController extends Controller
 
         return response()->json([
             'data' => $accounts,
+            'nextEmployeeNo' => $this->generateNextEmployeeNo(),
         ]);
     }
 
@@ -32,26 +36,58 @@ class AccountController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:6'],
             'role' => ['required', Rule::in(['hr', 'peserta'])],
+            'employment_type' => ['nullable', 'string', 'max:50'],
         ]);
 
-        $employee = !empty($validated['employee_id'])
-            ? Employee::find($validated['employee_id'])
-            : null;
+        $user = DB::transaction(function () use ($validated) {
+            if (!empty($validated['employee_id'])) {
+                $employee = Employee::find($validated['employee_id']);
 
-        $user = User::create([
-            'employee_id' => $employee?->id,
-            'name' => $validated['employee_name'],
-            'email' => $validated['email'],
-            'password' => $validated['password'], // otomatis di-hash oleh cast User
-            'plain_password' => Crypt::encryptString($validated['password']),
-            'role' => $validated['role'],
-        ]);
+                if ($employee && empty($employee->employee_no)) {
+                    $employee->employee_no = $this->generateNextEmployeeNo();
+                    $employee->save();
+                }
+            } else {
+                $employee = new Employee();
+                $employee->employee_no = $this->generateNextEmployeeNo();
+                $employee->name = $validated['employee_name'];
+
+                if (Schema::hasColumn('employees', 'email')) {
+                    $employee->email = $validated['email'];
+                }
+                if (Schema::hasColumn('employees', 'employment_type')) {
+                    $employee->employment_type = $validated['employment_type']
+                        ?? ($validated['role'] === 'hr' ? 'Outsourcing' : 'Magang');
+                }
+                if (Schema::hasColumn('employees', 'position')) {
+                    $employee->position = $validated['role'] === 'hr' ? 'HR Administrator' : 'Peserta';
+                }
+                if (Schema::hasColumn('employees', 'department')) {
+                    $employee->department = $validated['role'] === 'hr' ? 'HR & GA' : 'Production';
+                }
+                if (Schema::hasColumn('employees', 'shift_id')) {
+                    $employee->shift_id = Shift::query()->value('id');
+                }
+
+                $employee->save();
+            }
+
+            return User::create([
+                'employee_id' => $employee?->id,
+                'name' => $validated['employee_name'],
+                'email' => $validated['email'],
+                'password' => $validated['password'], // otomatis di-hash oleh cast User
+                'plain_password' => Crypt::encryptString($validated['password']),
+                'role' => $validated['role'],
+            ]);
+        });
 
         $user->load('employee');
 
         return response()->json([
             'message' => 'Akun berhasil ditambahkan.',
             'data' => $this->formatAccount($user),
+            'nextEmployeeNo' => $this->generateNextEmployeeNo(),
         ], 201);
     }
 
@@ -65,22 +101,34 @@ class AccountController extends Controller
             'role' => ['required', Rule::in(['hr', 'peserta'])],
         ]);
 
-        $user->employee_id = $validated['employee_id'] ?? null;
-        $user->name = $validated['employee_name'];
-        $user->email = $validated['email'];
-        $user->role = $validated['role'];
+        DB::transaction(function () use ($user, $validated) {
+            $user->employee_id = $validated['employee_id'] ?? $user->employee_id;
+            $user->name = $validated['employee_name'];
+            $user->email = $validated['email'];
+            $user->role = $validated['role'];
 
-        if (!empty($validated['password'])) {
-            $user->password = $validated['password'];
-            $user->plain_password = Crypt::encryptString($validated['password']);
-        }
+            if (!empty($validated['password'])) {
+                $user->password = $validated['password'];
+                $user->plain_password = Crypt::encryptString($validated['password']);
+            }
 
-        $user->save();
+            $user->save();
+
+            if ($user->employee_id && ($employee = Employee::find($user->employee_id))) {
+                $employee->name = $validated['employee_name'];
+                if (Schema::hasColumn('employees', 'email')) {
+                    $employee->email = $validated['email'];
+                }
+                $employee->save();
+            }
+        });
+
         $user->load('employee');
 
         return response()->json([
             'message' => 'Akun berhasil diperbarui.',
             'data' => $this->formatAccount($user),
+            'nextEmployeeNo' => $this->generateNextEmployeeNo(),
         ]);
     }
 
@@ -96,7 +144,37 @@ class AccountController extends Controller
 
         return response()->json([
             'message' => 'Akun berhasil dihapus.',
+            'nextEmployeeNo' => $this->generateNextEmployeeNo(),
         ]);
+    }
+
+    private function generateNextEmployeeNo(): string
+    {
+        $year = now()->format('Y');
+        $maxNumber = 0;
+
+        $existingCodes = Employee::query()
+            ->whereNotNull('employee_no')
+            ->pluck('employee_no');
+
+        foreach ($existingCodes as $code) {
+            if (preg_match('/^EMP-\d{4}-(\d+)$/', (string) $code, $matches)) {
+                $num = (int) $matches[1];
+                if ($num > $maxNumber) {
+                    $maxNumber = $num;
+                }
+            }
+        }
+
+        $nextNumber = $maxNumber + 1;
+        $candidate = sprintf('EMP-%s-%03d', $year, $nextNumber);
+
+        while (Employee::query()->where('employee_no', $candidate)->exists()) {
+            $nextNumber++;
+            $candidate = sprintf('EMP-%s-%03d', $year, $nextNumber);
+        }
+
+        return $candidate;
     }
 
     private function formatAccount(User $user): array

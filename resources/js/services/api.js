@@ -113,7 +113,7 @@ export const attendanceApi = {
 export const accountApi = {
   list: () => request('/accounts'),
 
-  create: ({ employeeId, employeeName, email, password, role }) =>
+  create: ({ employeeId, employeeName, email, password, role, employmentType }) =>
     request('/accounts', {
       method: 'POST',
       body: JSON.stringify({
@@ -122,6 +122,7 @@ export const accountApi = {
         email,
         password,
         role,
+        employment_type: employmentType || null,
       }),
     }),
 

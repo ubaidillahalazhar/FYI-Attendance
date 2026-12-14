@@ -11,6 +11,7 @@ import {
   X,
   KeyRound,
   ShieldCheck,
+  Hash,
 } from 'lucide-react';
 import PageHeader from '../common/PageHeader';
 import { accountApi, USE_MOCK } from '../../services/api';
@@ -52,6 +53,7 @@ const INITIAL_FORM = {
   email: '',
   password: '',
   role: 'peserta',
+  employmentType: 'Magang',
 };
 
 const ROLE_LABELS = {
@@ -62,8 +64,29 @@ const ROLE_LABELS = {
 const inputCls =
   'h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-800 transition-colors duration-200 hover:border-slate-400 focus:border-accent-600 focus:outline-none focus:ring-2 focus:ring-accent-600/20';
 
+function computeNextEmployeeNo(employees = [], accounts = []) {
+  const year = new Date().getFullYear();
+  let maxNum = 0;
+
+  const codes = [
+    ...employees.map((e) => e.employeeNo),
+    ...accounts.map((a) => a.employeeNo),
+  ].filter(Boolean);
+
+  for (const code of codes) {
+    const match = String(code).match(/^EMP-\d{4}-(\d+)$/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (parsed > maxNum) maxNum = parsed;
+    }
+  }
+
+  return `EMP-${year}-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
 export default function AccountSettings({ employees = [] }) {
   const [accounts, setAccounts] = useState(() => (USE_MOCK ? MOCK_ACCOUNTS : []));
+  const [serverNextEmployeeNo, setServerNextEmployeeNo] = useState('');
   const [loading, setLoading] = useState(!USE_MOCK);
   const [pageError, setPageError] = useState('');
 
@@ -80,6 +103,11 @@ export default function AccountSettings({ employees = [] }) {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
+  const autoEmployeeNo = useMemo(
+    () => serverNextEmployeeNo || computeNextEmployeeNo(employees, accounts),
+    [serverNextEmployeeNo, employees, accounts]
+  );
+
   useEffect(() => {
     if (USE_MOCK) return;
     let active = true;
@@ -89,6 +117,7 @@ export default function AccountSettings({ employees = [] }) {
       .then((res) => {
         if (active) {
           setAccounts(res.data || []);
+          if (res.nextEmployeeNo) setServerNextEmployeeNo(res.nextEmployeeNo);
           setPageError('');
         }
       })
@@ -130,7 +159,10 @@ export default function AccountSettings({ employees = [] }) {
 
   const openAddModal = () => {
     setEditingAccount(null);
-    setFormData(INITIAL_FORM);
+    setFormData({
+      ...INITIAL_FORM,
+      employeeNo: autoEmployeeNo,
+    });
     setFormError('');
     setShowModalPassword(false);
     setIsModalOpen(true);
@@ -140,11 +172,12 @@ export default function AccountSettings({ employees = [] }) {
     setEditingAccount(account);
     setFormData({
       employeeId: account.employeeId ? String(account.employeeId) : '',
-      employeeNo: account.employeeNo || '',
+      employeeNo: account.employeeNo || '-',
       employeeName: account.employeeName || '',
       email: account.email || '',
       password: account.password || '',
       role: account.role || 'peserta',
+      employmentType: 'Magang',
     });
     setFormError('');
     setShowModalPassword(false);
@@ -153,7 +186,11 @@ export default function AccountSettings({ employees = [] }) {
 
   const handleSelectEmployee = (selectedId) => {
     if (!selectedId) {
-      setFormData((prev) => ({ ...prev, employeeId: '', employeeNo: '' }));
+      setFormData((prev) => ({
+        ...prev,
+        employeeId: '',
+        employeeNo: editingAccount ? editingAccount.employeeNo || '-' : autoEmployeeNo,
+      }));
       return;
     }
     const emp = employees.find((item) => String(item.id) === String(selectedId));
@@ -161,7 +198,7 @@ export default function AccountSettings({ employees = [] }) {
       setFormData((prev) => ({
         ...prev,
         employeeId: String(emp.id),
-        employeeNo: emp.employeeNo || '',
+        employeeNo: emp.employeeNo || autoEmployeeNo,
         employeeName: emp.name || prev.employeeName,
         email: emp.email || prev.email,
         role: 'peserta',
@@ -182,11 +219,12 @@ export default function AccountSettings({ employees = [] }) {
 
     const payload = {
       employeeId: formData.employeeId ? Number(formData.employeeId) : null,
-      employeeNo: formData.employeeNo || null,
+      employeeNo: formData.employeeNo || autoEmployeeNo,
       employeeName: formData.employeeName.trim(),
       email: formData.email.trim(),
       password: formData.password.trim(),
       role: formData.role,
+      employmentType: formData.employmentType,
     };
 
     if (USE_MOCK) {
@@ -219,11 +257,13 @@ export default function AccountSettings({ employees = [] }) {
             prev.map((acc) => (acc.id === editingAccount.id ? res.data : acc))
           );
         }
+        if (res?.nextEmployeeNo) setServerNextEmployeeNo(res.nextEmployeeNo);
       } else {
         const res = await accountApi.create(payload);
         if (res?.data) {
           setAccounts((prev) => [res.data, ...prev]);
         }
+        if (res?.nextEmployeeNo) setServerNextEmployeeNo(res.nextEmployeeNo);
       }
       setIsModalOpen(false);
     } catch (err) {
@@ -242,8 +282,9 @@ export default function AccountSettings({ employees = [] }) {
     }
 
     try {
-      await accountApi.remove(account.id);
+      const res = await accountApi.remove(account.id);
       setAccounts((prev) => prev.filter((acc) => acc.id !== account.id));
+      if (res?.nextEmployeeNo) setServerNextEmployeeNo(res.nextEmployeeNo);
     } catch (err) {
       setPageError(err.message || 'Gagal menghapus akun.');
     }
@@ -498,7 +539,7 @@ export default function AccountSettings({ employees = [] }) {
                     onChange={(e) => handleSelectEmployee(e.target.value)}
                     className={inputCls}
                   >
-                    <option value="">-- Isi otomatis dari data peserta --</option>
+                    <option value="">-- Buat Employee Number baru otomatis --</option>
                     {employees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.employeeNo} — {emp.name}
@@ -507,6 +548,24 @@ export default function AccountSettings({ employees = [] }) {
                   </select>
                 </div>
               )}
+
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Employee Number
+                  </label>
+                  <span className="inline-flex items-center gap-1 rounded-md bg-accent-50 px-2 py-0.5 text-[11px] font-semibold text-accent-700">
+                    <Hash className="h-3 w-3" aria-hidden="true" />
+                    Otomatis
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={formData.employeeNo}
+                  readOnly
+                  className={`${inputCls} cursor-not-allowed bg-slate-50 font-mono font-semibold text-brand-900`}
+                />
+              </div>
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
@@ -576,16 +635,34 @@ export default function AccountSettings({ employees = [] }) {
                 </div>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Role</label>
-                <select
-                  value={formData.role}
-                  onChange={(e) => setFormData({ ...formData, role: e.target.value })}
-                  className={inputCls}
-                >
-                  <option value="peserta">Peserta</option>
-                  <option value="hr">HR Administrator</option>
-                </select>
+              <div className={!editingAccount && !formData.employeeId ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Role</label>
+                  <select
+                    value={formData.role}
+                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="peserta">Peserta</option>
+                    <option value="hr">HR Administrator</option>
+                  </select>
+                </div>
+
+                {!editingAccount && !formData.employeeId && (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Tipe Peserta
+                    </label>
+                    <select
+                      value={formData.employmentType}
+                      onChange={(e) => setFormData({ ...formData, employmentType: e.target.value })}
+                      className={inputCls}
+                    >
+                      <option value="Magang">Magang</option>
+                      <option value="Outsourcing">Outsourcing</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
