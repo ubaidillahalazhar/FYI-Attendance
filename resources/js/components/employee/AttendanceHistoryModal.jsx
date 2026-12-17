@@ -12,8 +12,20 @@ const dayLabel = (iso) => {
   };
 };
 
+const isEarlyOutRecord = (r) => Boolean(r.isEarlyOut || r.remark === 'Early Out');
+
+const formatEarlyOut = (minutes) => {
+  if (!minutes || minutes <= 0) return '';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h > 0 && m > 0) return `-${h}j ${m}m`;
+  if (h > 0) return `-${h}j`;
+  return `-${m}m`;
+};
+
 export default function AttendanceHistoryModal({ isOpen, onClose, employee, records }) {
   const late = records.filter((r) => r.minuteIn > 0).length;
+  const earlyOutCount = records.filter(isEarlyOutRecord).length;
   const otHours = records.reduce((sum, r) => sum + Number(r.overtimeHours || 0), 0);
 
   return (
@@ -34,10 +46,11 @@ export default function AttendanceHistoryModal({ isOpen, onClose, employee, reco
           </button>
         </header>
 
-        <dl className="mx-5 grid grid-cols-3 gap-2 text-center">
+        <dl className="mx-5 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
           {[
             { label: 'Hari hadir', value: records.length, cls: 'text-brand-900' },
             { label: 'Terlambat', value: late, cls: 'text-amber-700' },
+            { label: 'Pulang cepat', value: earlyOutCount, cls: 'text-rose-700' },
             { label: 'Lembur', value: `${otHours.toFixed(1)} j`, cls: 'text-accent-700' },
           ].map((s) => (
             <div key={s.label} className="rounded-2xl bg-slate-50 px-2 py-2.5 ring-1 ring-slate-200">
@@ -54,6 +67,9 @@ export default function AttendanceHistoryModal({ isOpen, onClose, employee, reco
             <ul className="divide-y divide-slate-100">
               {records.map((rec) => {
                 const d = dayLabel(rec.date);
+                const earlyOut = isEarlyOutRecord(rec);
+                const earlyOutMinutes = Number(rec.earlyOutMinutes || 0);
+
                 return (
                   <li key={rec.id} className="flex gap-3 py-3">
                     <div className="flex w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-accent-50 py-1.5 text-accent-800">
@@ -61,14 +77,26 @@ export default function AttendanceHistoryModal({ isOpen, onClose, employee, reco
                       <span className="text-xs">{d.month}</span>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-semibold text-slate-800">{d.weekday}</p>
-                        <StatusBadge status={rec.remark} />
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="shrink-0 text-sm font-semibold text-slate-800">{d.weekday}</p>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <StatusBadge status={rec.remark} />
+                          {earlyOut && rec.remark !== 'Early Out' && (
+                            <StatusBadge status="Early Out" />
+                          )}
+                        </div>
                       </div>
-                      <p className="mt-0.5 font-mono text-sm tabular-nums text-slate-700">
-                        {rec.actualIn || '--:--'} → {rec.actualOut || '--:--'}
+                      <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-sm tabular-nums text-slate-700">
+                        <span>{rec.actualIn || '--:--'} → {rec.actualOut || '--:--'}</span>
+                        {earlyOut && earlyOutMinutes > 0 && (
+                          <span className="font-sans text-xs font-semibold text-rose-600">
+                            {formatEarlyOut(earlyOutMinutes)} pulang cepat
+                          </span>
+                        )}
                         {rec.overtimeHours > 0 && (
-                          <span className="ml-2 font-sans text-xs font-semibold text-accent-700">+{rec.overtimeHours} j lembur</span>
+                          <span className="font-sans text-xs font-semibold text-accent-700">
+                            +{rec.overtimeHours} j lembur
+                          </span>
                         )}
                       </p>
                       {rec.overtimeReason && rec.overtimeReason !== '-' && (

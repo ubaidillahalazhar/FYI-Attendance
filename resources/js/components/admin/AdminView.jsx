@@ -5,6 +5,7 @@ import {
   ClipboardList,
   CheckCircle2,
   AlertCircle,
+  LogOut,
   Clock4,
   RotateCcw,
   MapPin,
@@ -31,9 +32,9 @@ const pageFromHash = () => {
 const inputCls =
   'h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-800 transition-colors duration-200 hover:border-slate-400 focus:border-accent-600 focus:outline-none focus:ring-2 focus:ring-accent-600/20';
 
-function KpiCard({ label, value, hint, icon: Icon, tone }) {
+function KpiCard({ label, value, hint, icon: Icon, tone, className = '' }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${className}`}>
       <div className="flex items-center justify-between">
         <span className="text-sm font-medium text-slate-600">{label}</span>
         <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${tone.bg}`}>
@@ -160,8 +161,9 @@ export default function AdminView({ employees, records }) {
     const total = filteredRecords.length;
     const onTime = filteredRecords.filter((r) => r.minuteIn <= 0 && r.actualIn).length;
     const late = filteredRecords.filter((r) => r.minuteIn > 0).length;
+    const earlyOut = filteredRecords.filter((r) => r.isEarlyOut || r.remark === 'Early Out').length;
     const otHours = filteredRecords.reduce((acc, r) => acc + Number(r.overtimeHours || 0), 0);
-    return { total, onTime, late, otHours: otHours.toFixed(1) };
+    return { total, onTime, late, earlyOut, otHours: otHours.toFixed(1) };
   }, [filteredRecords]);
 
   const hasFilters = searchQuery || selectedType || selectedMonth || selectedDate;
@@ -207,7 +209,7 @@ export default function AdminView({ employees, records }) {
               </button>
             </PageHeader>
 
-            <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
               <KpiCard
                 label="Total Records"
                 value={kpis.total}
@@ -230,11 +232,19 @@ export default function AdminView({ employees, records }) {
                 tone={{ bg: 'bg-amber-50', fg: 'text-amber-600', value: 'text-amber-700' }}
               />
               <KpiCard
+                label="Early Out"
+                value={kpis.earlyOut}
+                hint={pct(kpis.earlyOut, kpis.total)}
+                icon={LogOut}
+                tone={{ bg: 'bg-rose-50', fg: 'text-rose-600', value: 'text-rose-700' }}
+              />
+              <KpiCard
                 label="Approved Overtime"
                 value={`${kpis.otHours} h`}
                 hint="Sum of approved overtime hours"
                 icon={Clock4}
                 tone={{ bg: 'bg-accent-50', fg: 'text-accent-600', value: 'text-accent-700' }}
+                className="col-span-2 xl:col-span-1"
               />
             </div>
 

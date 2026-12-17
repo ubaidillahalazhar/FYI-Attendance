@@ -14,6 +14,8 @@ export const ATTENDANCE_HEADERS = [
   'Actual Working Minute',
   'Shift Schedule Minute',
   'Remark',
+  'Early Out (Minute)',
+  'Potongan Early Out',
   'Overtime Reason',
   'Overtime Start',
   'Overtime End',
@@ -33,28 +35,35 @@ function escapeCsvCell(value) {
  * Export attendance records to an Excel-compatible CSV file (UTF-8 with BOM).
  */
 export function exportAttendanceToExcel(records, filename = 'attendance-report.csv') {
-  const rows = records.map((row, idx) => [
-    idx + 1,
-    row.employeeNo,
-    row.employeeName,
-    row.date,
-    row.position,
-    row.shiftName,
-    row.shiftIn,
-    row.shiftOut,
-    row.actualIn || '-',
-    row.actualOut || '-',
-    row.minuteIn,
-    row.minuteOut,
-    row.actualWorkingMinute,
-    row.shiftScheduleMinute,
-    row.remark,
-    row.overtimeReason || '-',
-    row.overtimeStart || '-',
-    row.overtimeEnd || '-',
-    row.overtimeMinutes,
-    row.overtimeHours,
-  ]);
+  const rows = records.map((row, idx) => {
+    const isEarlyOut = Boolean(row.isEarlyOut || row.remark === 'Early Out');
+    const earlyOutMinutes = Number(row.earlyOutMinutes || 0);
+
+    return [
+      idx + 1,
+      row.employeeNo,
+      row.employeeName,
+      row.date,
+      row.position,
+      row.shiftName,
+      row.shiftIn,
+      row.shiftOut,
+      row.actualIn || '-',
+      row.actualOut || '-',
+      row.minuteIn,
+      row.minuteOut,
+      row.actualWorkingMinute,
+      row.shiftScheduleMinute,
+      row.remark,
+      earlyOutMinutes > 0 ? earlyOutMinutes : 0,
+      isEarlyOut ? 'Ya' : 'Tidak',
+      row.overtimeReason || '-',
+      row.overtimeStart || '-',
+      row.overtimeEnd || '-',
+      row.overtimeMinutes,
+      Number(row.overtimeHours || 0).toFixed(2),
+    ];
+  });
 
   const csvContent = [
     ATTENDANCE_HEADERS.map(escapeCsvCell).join(','),

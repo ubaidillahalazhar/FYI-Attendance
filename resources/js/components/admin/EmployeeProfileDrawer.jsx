@@ -3,6 +3,17 @@ import { X, Download, Briefcase, Mail, Clock, CalendarDays } from 'lucide-react'
 import StatusBadge from '../common/StatusBadge';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
 
+const isEarlyOutRecord = (r) => Boolean(r.isEarlyOut || r.remark === 'Early Out');
+
+const formatEarlyOut = (minutes) => {
+  if (!minutes || minutes <= 0) return '';
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h > 0 && m > 0) return `-${h}h ${m}m`;
+  if (h > 0) return `-${h}h`;
+  return `-${m}m`;
+};
+
 export default function EmployeeProfileDrawer({ employee, records, onClose }) {
   const closeRef = useRef(null);
 
@@ -24,6 +35,7 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
     .reduce((sum, r) => sum + Number(r.overtimeHours || 0), 0)
     .toFixed(2);
   const lateDays = records.filter((r) => r.minuteIn > 0).length;
+  const earlyOutDays = records.filter(isEarlyOutRecord).length;
 
   const handleDownloadIndividualExcel = () => {
     const safeName = employee.name.toLowerCase().replace(/\s+/g, '-');
@@ -104,7 +116,7 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <p className="text-xs font-medium text-slate-500">Work Days</p>
               <p className="mt-0.5 text-lg font-bold text-brand-900">{records.length}</p>
@@ -118,6 +130,10 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
               <p className="mt-0.5 text-lg font-bold text-amber-600">{lateDays}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-xs font-medium text-slate-500">Early Out</p>
+              <p className="mt-0.5 text-lg font-bold text-rose-600">{earlyOutDays}</p>
+            </div>
+            <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-3 sm:col-span-1">
               <p className="text-xs font-medium text-slate-500">Overtime</p>
               <p className="mt-0.5 text-lg font-bold text-accent-700">{totalOvertimeHours}h</p>
             </div>
@@ -126,7 +142,7 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
 
         {/* 1-Month Table */}
         <div className="custom-scrollbar flex-1 overflow-y-auto px-6 py-4">
-          <div className="overflow-hidden rounded-xl border border-slate-200">
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
             <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
               <thead className="bg-slate-100 text-slate-600">
                 <tr>
@@ -139,35 +155,50 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
-                {records.map((rec) => (
-                  <tr key={rec.id} className="hover:bg-slate-50">
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-medium text-slate-800">
-                      {rec.date}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-slate-700">
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3 w-3 text-slate-400" />
-                        {rec.actualIn || '--:--'} &rarr; {rec.actualOut || '--:--'}
-                      </span>
-                    </td>
-                    <td
-                      className={`whitespace-nowrap px-3.5 py-2.5 font-mono font-medium ${
-                        rec.minuteIn > 0 ? 'text-amber-600' : 'text-emerald-600'
-                      }`}
-                    >
-                      {rec.minuteIn > 0 ? `+${rec.minuteIn}` : rec.minuteIn}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-slate-700">
-                      {rec.actualWorkingMinute}m
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-semibold text-accent-700">
-                      {rec.overtimeHours > 0 ? `${rec.overtimeHours}h` : '-'}
-                    </td>
-                    <td className="whitespace-nowrap px-3.5 py-2.5">
-                      <StatusBadge status={rec.remark} />
-                    </td>
-                  </tr>
-                ))}
+                {records.map((rec) => {
+                  const earlyOut = isEarlyOutRecord(rec);
+                  return (
+                    <tr key={rec.id} className="hover:bg-slate-50">
+                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-medium text-slate-800">
+                        {rec.date}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-slate-700">
+                        <div className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3 text-slate-400" />
+                          <span>
+                            {rec.actualIn || '--:--'} &rarr; {rec.actualOut || '--:--'}
+                          </span>
+                        </div>
+                        {earlyOut && rec.earlyOutMinutes > 0 && (
+                          <div className="mt-0.5 text-[11px] font-medium text-rose-600">
+                            {formatEarlyOut(rec.earlyOutMinutes)} early
+                          </div>
+                        )}
+                      </td>
+                      <td
+                        className={`whitespace-nowrap px-3.5 py-2.5 font-mono font-medium ${
+                          rec.minuteIn > 0 ? 'text-amber-600' : 'text-emerald-600'
+                        }`}
+                      >
+                        {rec.minuteIn > 0 ? `+${rec.minuteIn}` : rec.minuteIn}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-slate-700">
+                        {rec.actualWorkingMinute}m
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-semibold text-accent-700">
+                        {rec.overtimeHours > 0 ? `${rec.overtimeHours}h` : '-'}
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge status={rec.remark} />
+                          {earlyOut && rec.remark !== 'Early Out' && (
+                            <StatusBadge status="Early Out" />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

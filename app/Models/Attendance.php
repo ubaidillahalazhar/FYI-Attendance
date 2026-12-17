@@ -23,6 +23,8 @@ class Attendance extends Model
         'minute_out',
         'actual_working_minute',
         'shift_schedule_minute',
+        'is_early_out',
+        'early_out_minutes',
         'remark',
         'overtime_reason',
         'overtime_start',
@@ -34,6 +36,8 @@ class Attendance extends Model
     protected $casts = [
         'attendance_date' => 'date:Y-m-d',
         'overtime_hours' => 'float',
+        'is_early_out' => 'boolean',
+        'early_out_minutes' => 'integer',
     ];
 
     public function employee(): BelongsTo

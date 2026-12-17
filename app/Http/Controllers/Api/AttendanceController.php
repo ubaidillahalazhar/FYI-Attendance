@@ -21,7 +21,7 @@ class AttendanceController extends Controller
     ) {}
 
     /**
-     * Admin Report (20 Columns) with PostgreSQL ILIKE search + month/date filters.
+     * Admin Report with PostgreSQL ILIKE search + month/date filters.
      */
     public function adminReport(Request $request): JsonResponse
     {
@@ -171,10 +171,23 @@ class AttendanceController extends Controller
         }
 
         $today = now()->toDateString();
+        $employeeId = $request->user()->employee_id;
+
         $attendance = Attendance::with(['employee', 'shift'])
-            ->where('employee_id', $request->user()->employee_id)
+            ->where('employee_id', $employeeId)
             ->whereDate('attendance_date', $today)
             ->first();
+
+        // Antisipasi shift malam: clock in kemarin, clock out hari ini
+        if (!$attendance) {
+            $attendance = Attendance::with(['employee', 'shift'])
+                ->where('employee_id', $employeeId)
+                ->whereDate('attendance_date', now()->subDay()->toDateString())
+                ->whereNotNull('actual_in')
+                ->whereNull('actual_out')
+                ->whereHas('shift', fn ($q) => $q->whereColumn('shift_out', '<=', 'shift_in'))
+                ->first();
+        }
 
         if (!$attendance || !$attendance->actual_in) {
             return response()->json([
@@ -207,7 +220,7 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Stream Excel-compatible CSV (UTF-8 BOM) with the exact 20 columns.
+     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns including Early Out deduction.
      */
     public function exportCsv(Request $request): StreamedResponse
     {
@@ -236,7 +249,8 @@ class AttendanceController extends Controller
                 'No.', 'Employee No.', 'Employee Name', 'Date', 'Position',
                 'Shift Name', 'Shift In', 'Shift Out', 'Actual In', 'Actual Out',
                 'Minute In', 'Minute Out', 'Actual Working Minute', 'Shift Schedule Minute',
-                'Remark', 'Overtime Reason', 'Overtime Start', 'Overtime End',
+                'Remark', 'Early Out (Minute)', 'Potongan Early Out',
+                'Overtime Reason', 'Overtime Start', 'Overtime End',
                 'Overtime Minute(s)', 'Overtime Hour(s)',
             ]);
 
@@ -257,6 +271,8 @@ class AttendanceController extends Controller
                     $row->actual_working_minute,
                     $row->shift_schedule_minute,
                     $row->remark,
+                    (int) $row->early_out_minutes,
+                    $row->is_early_out ? 'Ya' : 'Tidak',
                     $row->overtime_reason ?: '-',
                     $row->overtime_start ? substr($row->overtime_start, 0, 5) : '-',
                     $row->overtime_end ? substr($row->overtime_end, 0, 5) : '-',
