@@ -92,7 +92,12 @@ Buka `http://localhost:8000`. Halaman dan API (`/api`) ada di alamat yang sama.
 | Role | Email | Password |
 | :--- | :--- | :--- |
 | `hr` | `hr@company.co.id` | `password` |
-| `peserta` (contoh) | `budi.santoso@company.co.id` | `password` |
+| `peserta` | `budi.santoso@company.co.id` | `password` |
+| `peserta` | `siti.rahmawati@company.co.id` | `password` |
+| `peserta` | `andi.pratama@company.co.id` | `password` |
+| `peserta` | `dewi.lestari@company.co.id` | `password` |
+| `peserta` | `reza.mahendra@company.co.id` | `password` |
+| `peserta` | `nadia.kusuma@company.co.id` | `password` |
 
 Setiap karyawan seed punya akun `peserta` dengan email karyawan tersebut. **Ganti password di production.** Login peserta hanya berhasil bila karyawan terkait aktif.
 
