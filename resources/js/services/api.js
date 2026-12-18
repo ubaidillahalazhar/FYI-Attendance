@@ -7,14 +7,18 @@ const getToken = () => localStorage.getItem(TOKEN_KEY);
 
 async function request(endpoint, options = {}) {
   const token = getToken();
+  const { headers: customHeaders = {}, body, ...restOptions } = options;
+  const isFormData = body instanceof FormData;
+
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    ...restOptions,
+    body,
     headers: {
-      'Content-Type': 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       Accept: 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
+      ...customHeaders,
     },
-    ...options,
   });
 
   if (response.status === 401) {
@@ -24,7 +28,10 @@ async function request(endpoint, options = {}) {
 
   if (!response.ok) {
     const errData = await response.json().catch(() => ({}));
-    throw new Error(errData.message || `API Error (${response.status})`);
+    const message = errData?.message
+      ? errData.message
+      : `API Error (${response.status})`;
+    throw new Error(message);
   }
 
   if (response.status === 204) return null;
@@ -50,7 +57,7 @@ export const authApi = {
   },
 
   me: () => request('/me'),
-  hasToken: () => !!getToken(),
+  hasToken: () => Boolean(getToken()),
 };
 
 export const employeeApi = {
@@ -65,6 +72,63 @@ export const overtimeApi = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
+};
+
+export const leaveApi = {
+  list: ({ employeeId = '', status = '', leaveType = '', month = '', search = '' } = {}) => {
+    const params = new URLSearchParams();
+    if (employeeId) params.append('employee_id', employeeId);
+    if (status) params.append('status', status);
+    if (leaveType) params.append('leave_type', leaveType);
+    if (month) params.append('month', month);
+    if (search) params.append('search', search);
+    const qs = params.toString();
+    return request(`/leave-requests${qs ? `?${qs}` : ''}`);
+  },
+
+  mine: () => request('/me/leave-requests'),
+
+  submit: (formData) =>
+    request('/leave-requests', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  updateStatus: (id, { status, admin_note = null }) =>
+    request(`/leave-requests/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, admin_note }),
+    }),
+
+  async fetchAttachmentBlob(id, { download = false } = {}) {
+    const token = getToken();
+    const query = download ? '?download=1' : '';
+    const response = await fetch(`${API_BASE_URL}/leave-requests/${id}/attachment${query}`, {
+      headers: {
+        Accept: '*/*',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+    if (response.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      window.dispatchEvent(new Event('auth:logout'));
+    }
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      const message = errData?.message
+        ? errData.message
+        : `Gagal memuat lampiran (${response.status})`;
+      throw new Error(message);
+    }
+
+    const blob = await response.blob();
+    const headerType = response.headers.get('Content-Type');
+    const contentType = headerType ? headerType : (blob.type ? blob.type : '');
+
+    return { blob, contentType };
+  },
 };
 
 export const attendanceApi = {
@@ -117,12 +181,12 @@ export const accountApi = {
     request('/accounts', {
       method: 'POST',
       body: JSON.stringify({
-        employee_id: employeeId || null,
+        employee_id: employeeId ? employeeId : null,
         employee_name: employeeName,
         email,
         password,
         role,
-        employment_type: employmentType || null,
+        employment_type: employmentType ? employmentType : null,
       }),
     }),
 
@@ -130,10 +194,10 @@ export const accountApi = {
     request(`/accounts/${id}`, {
       method: 'PUT',
       body: JSON.stringify({
-        employee_id: employeeId || null,
+        employee_id: employeeId ? employeeId : null,
         employee_name: employeeName,
         email,
-        password: password || null,
+        password: password ? password : null,
         role,
       }),
     }),

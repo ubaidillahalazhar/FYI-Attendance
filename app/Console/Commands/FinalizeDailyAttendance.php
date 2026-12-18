@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Attendance;
 use App\Models\Employee;
+use App\Models\LeaveRequest;
 use App\Services\AttendanceCalculatorService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
@@ -50,6 +51,7 @@ class FinalizeDailyAttendance extends Command
         $noClockInUpdated = 0;
         $skippedOngoing = 0;
         $skippedBeforeCreated = 0;
+        $skippedLeave = 0;
 
         foreach ($employees as $employee) {
             if (
@@ -85,8 +87,35 @@ class FinalizeDailyAttendance extends Command
 
             $scheduleMinutes = (int) ($shift->schedule_minutes ?: $shiftIn->diffInMinutes($shiftOut));
 
-            // 1. Tidak Clock In & tidak Clock Out -> Absent
+            // 1. Tidak Clock In & tidak Clock Out -> cek Izin/Sakit/Cuti Approved terlebih dulu
             if (!$attendance) {
+                $approvedLeave = LeaveRequest::where('employee_id', $employee->id)
+                    ->where('status', 'Approved')
+                    ->whereDate('start_date', '<=', $dateStr)
+                    ->whereDate('end_date', '>=', $dateStr)
+                    ->first();
+
+                if ($approvedLeave) {
+                    Attendance::create([
+                        'employee_id' => $employee->id,
+                        'shift_id' => $shift->id,
+                        'attendance_date' => $dateStr,
+                        'actual_in' => null,
+                        'actual_out' => null,
+                        'minute_in' => 0,
+                        'minute_out' => 0,
+                        'actual_working_minute' => 0,
+                        'shift_schedule_minute' => $scheduleMinutes,
+                        'is_early_out' => false,
+                        'early_out_minutes' => 0,
+                        'is_no_clock_in' => false,
+                        'is_no_clock_out' => false,
+                        'remark' => $approvedLeave->leave_type,
+                    ]);
+                    $skippedLeave++;
+                    continue;
+                }
+
                 $metrics = $calculator->calculate(
                     $shift->shift_in,
                     $shift->shift_out,
@@ -110,13 +139,41 @@ class FinalizeDailyAttendance extends Command
                 continue;
             }
 
-            // 2. Baris ada tetapi keduanya kosong -> pastikan Absent (jangan timpa status manual HR seperti Izin/Sakit)
+            // 2. Baris ada tetapi keduanya kosong -> lindungi Izin/Sakit/Cuti, selain status kosong/Absent/Working/Present
             if (!$attendance->actual_in && !$attendance->actual_out) {
+                if ($attendance->isLeave()) {
+                    $skippedLeave++;
+                    continue;
+                }
+
                 $canOverwrite = in_array($attendance->remark, ['Absent', 'Working', 'Present', '', null], true);
-                if (
-                    !$canOverwrite ||
-                    ($attendance->remark === 'Absent' && $attendance->is_no_clock_in && $attendance->is_no_clock_out)
-                ) {
+                if (!$canOverwrite) {
+                    continue;
+                }
+
+                // Pulihkan jika ternyata tanggal ini memiliki pengajuan izin Approved
+                $approvedLeave = LeaveRequest::where('employee_id', $employee->id)
+                    ->where('status', 'Approved')
+                    ->whereDate('start_date', '<=', $dateStr)
+                    ->whereDate('end_date', '>=', $dateStr)
+                    ->first();
+
+                if ($approvedLeave) {
+                    $attendance->update([
+                        'minute_in' => 0,
+                        'minute_out' => 0,
+                        'actual_working_minute' => 0,
+                        'is_early_out' => false,
+                        'early_out_minutes' => 0,
+                        'is_no_clock_in' => false,
+                        'is_no_clock_out' => false,
+                        'remark' => $approvedLeave->leave_type,
+                    ]);
+                    $skippedLeave++;
+                    continue;
+                }
+
+                if ($attendance->remark === 'Absent' && $attendance->is_no_clock_in && $attendance->is_no_clock_out) {
                     continue;
                 }
 
@@ -183,7 +240,7 @@ class FinalizeDailyAttendance extends Command
         $this->info(
             "Selesai {$dateStr}: AbsentBaru={$absentCreated}, AbsentUpdate={$absentUpdated}, " .
             "NoClockOut={$noClockOutUpdated}, NoClockIn={$noClockInUpdated}, " .
-            "DilewatiOngoing={$skippedOngoing}, DilewatiBeforeCreated={$skippedBeforeCreated}."
+            "DilindungiIzin={$skippedLeave}, DilewatiOngoing={$skippedOngoing}, DilewatiBeforeCreated={$skippedBeforeCreated}."
         );
 
         return self::SUCCESS;

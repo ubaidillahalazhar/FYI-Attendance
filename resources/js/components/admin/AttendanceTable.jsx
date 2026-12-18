@@ -3,6 +3,7 @@ import StatusBadge from '../common/StatusBadge';
 import { ATTENDANCE_HEADERS } from '../../utils/exportExcel';
 
 const NAME_COL = 2; // index of 'Employee Name' in ATTENDANCE_HEADERS: stays visible on horizontal scroll
+const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 
 export default function AttendanceTable({ records, onSelectEmployee, onResetFilters }) {
   return (
@@ -48,13 +49,17 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
               </tr>
             ) : (
               records.map((row, index) => {
-                const isEarlyOut = Boolean(row.isEarlyOut || row.remark === 'Early Out');
-                const earlyOutMinutes = Number(row.earlyOutMinutes || 0);
+                const isLeave = LEAVE_STATUSES.has(row.remark);
+                const isAbsent = row.remark === 'Absent';
+                const isNoClockIn = !isLeave && !isAbsent && Boolean(row.isNoClockIn || row.remark === 'No Clock In');
+                const isNoClockOut = !isLeave && !isAbsent && Boolean(row.isNoClockOut || row.remark === 'No Clock Out');
+                const isEarlyOut = !isLeave && !isAbsent && Boolean(row.isEarlyOut || row.remark === 'Early Out');
+                const earlyOutMinutes = isLeave || isAbsent ? 0 : Number(row.earlyOutMinutes || 0);
 
                 return (
                   <tr key={row.id} className="group">
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 text-slate-500">{index + 1}</td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium text-slate-700">
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-500 group-hover:bg-accent-50/60">{index + 1}</td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono font-medium text-slate-700 group-hover:bg-accent-50/60">
                       {row.employeeNo}
                     </td>
                     <td className="sticky left-0 z-[1] whitespace-nowrap border-r bg-white px-4 py-3 group-hover:bg-accent-50">
@@ -66,41 +71,77 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                         {row.employeeName}
                       </button>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-700">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-700 group-hover:bg-accent-50/60">
                       {row.date}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 text-slate-700">{row.position}</td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 text-slate-700">{row.shiftName}</td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-700 group-hover:bg-accent-50/60">{row.position}</td>
+                    <td className="whitespace-nowrap px-4 py-3 text-slate-700 group-hover:bg-accent-50/60">{row.shiftName}</td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600 group-hover:bg-accent-50/60">
                       {row.shiftIn}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600 group-hover:bg-accent-50/60">
                       {row.shiftOut}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-semibold text-slate-900">
-                      {row.actualIn || '-'}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-semibold text-slate-900">
-                      {row.actualOut || '-'}
-                    </td>
                     <td
-                      className={`whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium ${
-                        row.minuteIn > 0 ? 'text-amber-600' : 'text-emerald-600'
+                      className={`whitespace-nowrap px-4 py-3 font-mono group-hover:bg-accent-50/60 ${
+                        row.actualIn
+                          ? 'font-semibold text-slate-900'
+                          : isAbsent || isNoClockIn
+                          ? 'text-xs font-medium text-rose-600'
+                          : 'text-slate-400'
                       }`}
                     >
-                      {row.minuteIn > 0 ? `+${row.minuteIn}` : row.minuteIn}
+                      {row.actualIn || (isAbsent || isNoClockIn ? 'No Clock In' : '-')}
                     </td>
                     <td
-                      className={`whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium ${
-                        row.minuteOut < 0 ? 'text-rose-600' : 'text-slate-700'
+                      className={`whitespace-nowrap px-4 py-3 font-mono group-hover:bg-accent-50/60 ${
+                        row.actualOut
+                          ? 'font-semibold text-slate-900'
+                          : isAbsent || isNoClockOut
+                          ? 'text-xs font-medium text-rose-600'
+                          : 'text-slate-400'
                       }`}
                     >
-                      {row.minuteOut > 0 ? `+${row.minuteOut}` : row.minuteOut}
+                      {row.actualOut || (isAbsent || isNoClockOut ? 'No Clock Out' : '-')}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-700">
-                      {row.actualWorkingMinute}
+                    <td
+                      className={`whitespace-nowrap px-4 py-3 font-mono font-medium group-hover:bg-accent-50/60 ${
+                        isLeave || isAbsent || isNoClockIn
+                          ? 'text-slate-400'
+                          : row.minuteIn > 0
+                          ? 'text-amber-600'
+                          : 'text-emerald-600'
+                      }`}
+                    >
+                      {isLeave || isAbsent || isNoClockIn
+                        ? '-'
+                        : row.minuteIn > 0
+                        ? `+${row.minuteIn}`
+                        : row.minuteIn}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-500">
+                    <td
+                      className={`whitespace-nowrap px-4 py-3 font-mono font-medium group-hover:bg-accent-50/60 ${
+                        isLeave || isAbsent || isNoClockOut
+                          ? 'text-slate-400'
+                          : row.minuteOut < 0
+                          ? 'text-rose-600'
+                          : 'text-slate-700'
+                      }`}
+                    >
+                      {isLeave || isAbsent || isNoClockOut
+                        ? '-'
+                        : row.minuteOut > 0
+                        ? `+${row.minuteOut}`
+                        : row.minuteOut}
+                    </td>
+                    <td
+                      className={`whitespace-nowrap px-4 py-3 font-mono group-hover:bg-accent-50/60 ${
+                        isLeave || isAbsent ? 'text-slate-400' : 'text-slate-700'
+                      }`}
+                    >
+                      {isLeave || isAbsent ? '-' : row.actualWorkingMinute}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-500 group-hover:bg-accent-50/60">
                       {row.shiftScheduleMinute}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60">
@@ -112,7 +153,7 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                       </div>
                     </td>
                     <td
-                      className={`whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium ${
+                      className={`whitespace-nowrap px-4 py-3 font-mono font-medium group-hover:bg-accent-50/60 ${
                         earlyOutMinutes > 0 ? 'text-rose-600' : 'text-slate-400'
                       }`}
                     >
@@ -127,19 +168,19 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                         <span className="text-xs font-medium text-slate-500">Tidak</span>
                       )}
                     </td>
-                    <td className="max-w-xs truncate px-4 py-3 group-hover:bg-accent-50/60 text-slate-600" title={row.overtimeReason}>
+                    <td className="max-w-xs truncate px-4 py-3 text-slate-600 group-hover:bg-accent-50/60" title={row.overtimeReason}>
                       {row.overtimeReason || '-'}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600 group-hover:bg-accent-50/60">
                       {row.overtimeStart || '-'}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono text-slate-600">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-slate-600 group-hover:bg-accent-50/60">
                       {row.overtimeEnd || '-'}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-medium text-accent-700">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono font-medium text-accent-700 group-hover:bg-accent-50/60">
                       {row.overtimeMinutes}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 group-hover:bg-accent-50/60 font-mono font-semibold text-accent-800">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-accent-800 group-hover:bg-accent-50/60">
                       {Number(row.overtimeHours).toFixed(2)}
                     </td>
                   </tr>

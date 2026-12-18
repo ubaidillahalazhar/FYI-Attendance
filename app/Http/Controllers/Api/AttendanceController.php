@@ -117,6 +117,13 @@ class AttendanceController extends Controller
             ], 409);
         }
 
+        // Cegah clock-in menimpa baris izin/sakit/cuti yang sudah disetujui HR
+        if ($existing && in_array($existing->remark, ['Izin', 'Sakit', 'Cuti'], true)) {
+            return response()->json([
+                'message' => "Anda memiliki {$existing->remark} yang sudah disetujui pada hari ini. Hubungi HR jika perlu membatalkan izin untuk absen masuk.",
+            ], 422);
+        }
+
         $metrics = $this->calculatorService->calculate(
             $employee->shift->shift_in,
             $employee->shift->shift_out,
@@ -224,7 +231,7 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns including Early Out & Missing Clock status.
+     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns including Early Out, Missing Clock & Leave status.
      */
     public function exportCsv(Request $request): StreamedResponse
     {
@@ -260,8 +267,9 @@ class AttendanceController extends Controller
 
             foreach ($rows as $index => $row) {
                 $isAbsent = $row->remark === 'Absent';
-                $isNoClockIn = !$isAbsent && ($row->is_no_clock_in || $row->remark === 'No Clock In');
-                $isNoClockOut = !$isAbsent && ($row->is_no_clock_out || $row->remark === 'No Clock Out');
+                $isLeave = in_array($row->remark, ['Izin', 'Sakit', 'Cuti'], true);
+                $isNoClockIn = !$isAbsent && !$isLeave && ($row->is_no_clock_in || $row->remark === 'No Clock In');
+                $isNoClockOut = !$isAbsent && !$isLeave && ($row->is_no_clock_out || $row->remark === 'No Clock Out');
 
                 fputcsv($handle, [
                     $index + 1,
@@ -274,13 +282,13 @@ class AttendanceController extends Controller
                     substr($row->shift->shift_out, 0, 5),
                     $row->actual_in ? substr($row->actual_in, 0, 5) : (($isAbsent || $isNoClockIn) ? 'No Clock In' : '-'),
                     $row->actual_out ? substr($row->actual_out, 0, 5) : (($isAbsent || $isNoClockOut) ? 'No Clock Out' : '-'),
-                    ($isAbsent || $isNoClockIn) ? '-' : $row->minute_in,
-                    ($isAbsent || $isNoClockOut) ? '-' : $row->minute_out,
-                    $isAbsent ? '-' : $row->actual_working_minute,
+                    ($isAbsent || $isLeave || $isNoClockIn) ? '-' : $row->minute_in,
+                    ($isAbsent || $isLeave || $isNoClockOut) ? '-' : $row->minute_out,
+                    ($isAbsent || $isLeave) ? '-' : $row->actual_working_minute,
                     $row->shift_schedule_minute,
                     $row->remark,
-                    (int) $row->early_out_minutes,
-                    $row->is_early_out ? 'Ya' : 'Tidak',
+                    ($isAbsent || $isLeave) ? 0 : (int) $row->early_out_minutes,
+                    (!$isAbsent && !$isLeave && $row->is_early_out) ? 'Ya' : 'Tidak',
                     $row->overtime_reason ?: '-',
                     $row->overtime_start ? substr($row->overtime_start, 0, 5) : '-',
                     $row->overtime_end ? substr($row->overtime_end, 0, 5) : '-',

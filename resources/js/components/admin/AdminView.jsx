@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   AlertCircle,
   LogOut,
+  CalendarOff,
   Clock4,
   RotateCcw,
   MapPin,
@@ -15,6 +16,7 @@ import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import OvertimeApprovals from './OvertimeApprovals';
+import LeaveApprovals from './LeaveApprovals';
 import AccountSettings from './AccountSettings';
 import StatusBadge from '../common/StatusBadge';
 import PageHeader from '../common/PageHeader';
@@ -22,8 +24,9 @@ import { exportAttendanceToExcel } from '../../utils/exportExcel';
 import { OFFICE_COORDS } from '../../utils/geofenceUtils';
 
 const TYPES = ['Outsourcing', 'Magang'];
+const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 
-// Deep link: #employees, #overtime, ... so refresh and Back keep the section.
+// Deep link: #employees, #overtime, #leaves, ... so refresh and Back keep the section.
 const pageFromHash = () => {
   const id = window.location.hash.slice(1);
   return NAV_ITEMS.some((item) => item.id === id) ? id : 'report';
@@ -87,9 +90,17 @@ function TypeSelect({ id, value, onChange }) {
   );
 }
 
-const pct = (n, total) => (total ? `${Math.round((n / total) * 100)}% of records` : '—');
+const pct = (n, total, label = 'records') => (total ? `${Math.round((n / total) * 100)}% of ${label}` : '—');
 
-export default function AdminView({ employees, records }) {
+export default function AdminView({
+  employees,
+  records,
+  leaveRequests = [],
+  onUpdateLeaveStatus,
+  onRefreshLeaveRequests,
+  onRefreshRecords,
+  onShowToast,
+}) {
   const [page, setPage] = useState(pageFromHash);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('');
@@ -115,6 +126,11 @@ export default function AdminView({ employees, records }) {
   const typeById = useMemo(
     () => Object.fromEntries(employees.map((e) => [e.id, e.employmentType])),
     [employees]
+  );
+
+  const pendingLeavesCount = useMemo(
+    () => leaveRequests.filter((r) => r.status === 'Pending').length,
+    [leaveRequests]
   );
 
   const availableMonths = useMemo(() => {
@@ -159,11 +175,24 @@ export default function AdminView({ employees, records }) {
 
   const kpis = useMemo(() => {
     const total = filteredRecords.length;
-    const onTime = filteredRecords.filter((r) => r.minuteIn <= 0 && r.actualIn).length;
-    const late = filteredRecords.filter((r) => r.minuteIn > 0).length;
-    const earlyOut = filteredRecords.filter((r) => r.isEarlyOut || r.remark === 'Early Out').length;
+    const isLeave = (r) => LEAVE_STATUSES.has(r.remark);
+    const leaveCount = filteredRecords.filter(isLeave).length;
+    const absentCount = filteredRecords.filter((r) => r.remark === 'Absent').length;
+    const workRecords = filteredRecords.filter((r) => !isLeave(r) && r.remark !== 'Absent');
+    const onTime = workRecords.filter((r) => r.minuteIn <= 0 && r.actualIn).length;
+    const late = workRecords.filter((r) => r.minuteIn > 0).length;
+    const earlyOut = workRecords.filter((r) => r.isEarlyOut || r.remark === 'Early Out').length;
     const otHours = filteredRecords.reduce((acc, r) => acc + Number(r.overtimeHours || 0), 0);
-    return { total, onTime, late, earlyOut, otHours: otHours.toFixed(1) };
+    return {
+      total,
+      workDays: workRecords.length,
+      leaveCount,
+      absentCount,
+      onTime,
+      late,
+      earlyOut,
+      otHours: otHours.toFixed(1),
+    };
   }, [filteredRecords]);
 
   const hasFilters = searchQuery || selectedType || selectedMonth || selectedDate;
@@ -189,6 +218,7 @@ export default function AdminView({ employees, records }) {
         onNavigate={navigate}
         totalEmployees={employees.length}
         totalRecords={records.length}
+        pendingLeaves={pendingLeavesCount}
       />
 
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -196,7 +226,7 @@ export default function AdminView({ employees, records }) {
           <>
             <PageHeader
               title="Attendance Report"
-              description="Geofenced attendance, shift compliance, and overtime logs."
+              description="Geofenced attendance, shift compliance, leave, and overtime logs."
             >
               <button
                 type="button"
@@ -209,34 +239,47 @@ export default function AdminView({ employees, records }) {
               </button>
             </PageHeader>
 
-            <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
+            <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
               <KpiCard
                 label="Total Records"
                 value={kpis.total}
-                hint={hasFilters ? 'Matching current filters' : 'All loaded records'}
+                hint={
+                  kpis.leaveCount || kpis.absentCount
+                    ? `${kpis.workDays} hadir · ${kpis.absentCount} absent`
+                    : hasFilters
+                    ? 'Matching current filters'
+                    : 'All loaded records'
+                }
                 icon={ClipboardList}
                 tone={{ bg: 'bg-brand-50', fg: 'text-brand-700', value: 'text-brand-900' }}
               />
               <KpiCard
                 label="On Time"
                 value={kpis.onTime}
-                hint={pct(kpis.onTime, kpis.total)}
+                hint={pct(kpis.onTime, kpis.workDays, 'work days')}
                 icon={CheckCircle2}
                 tone={{ bg: 'bg-emerald-50', fg: 'text-emerald-600', value: 'text-emerald-700' }}
               />
               <KpiCard
                 label="Late"
                 value={kpis.late}
-                hint={pct(kpis.late, kpis.total)}
+                hint={pct(kpis.late, kpis.workDays, 'work days')}
                 icon={AlertCircle}
                 tone={{ bg: 'bg-amber-50', fg: 'text-amber-600', value: 'text-amber-700' }}
               />
               <KpiCard
                 label="Early Out"
                 value={kpis.earlyOut}
-                hint={pct(kpis.earlyOut, kpis.total)}
+                hint={pct(kpis.earlyOut, kpis.workDays, 'work days')}
                 icon={LogOut}
                 tone={{ bg: 'bg-rose-50', fg: 'text-rose-600', value: 'text-rose-700' }}
+              />
+              <KpiCard
+                label="Izin / Sakit / Cuti"
+                value={kpis.leaveCount}
+                hint={kpis.absentCount ? `${kpis.absentCount} Absent` : pct(kpis.leaveCount, kpis.total)}
+                icon={CalendarOff}
+                tone={{ bg: 'bg-sky-50', fg: 'text-sky-600', value: 'text-sky-700' }}
               />
               <KpiCard
                 label="Approved Overtime"
@@ -244,7 +287,6 @@ export default function AdminView({ employees, records }) {
                 hint="Sum of approved overtime hours"
                 icon={Clock4}
                 tone={{ bg: 'bg-accent-50', fg: 'text-accent-600', value: 'text-accent-700' }}
-                className="col-span-2 xl:col-span-1"
               />
             </div>
 
@@ -398,6 +440,16 @@ export default function AdminView({ employees, records }) {
         )}
 
         {page === 'overtime' && <OvertimeApprovals />}
+
+        {page === 'leaves' && (
+          <LeaveApprovals
+            requests={leaveRequests}
+            onUpdateStatus={onUpdateLeaveStatus}
+            onRefresh={onRefreshLeaveRequests}
+            onRefreshRecords={onRefreshRecords}
+            onShowToast={onShowToast}
+          />
+        )}
 
         {page === 'geofence' && (
           <>

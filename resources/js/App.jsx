@@ -14,7 +14,7 @@ import {
   formatTimeHHMM,
 } from './utils/timeUtils';
 import LoginPage from './components/common/LoginPage';
-import { attendanceApi, authApi, employeeApi, overtimeApi, USE_MOCK } from './services/api';
+import { attendanceApi, authApi, employeeApi, leaveApi, overtimeApi, USE_MOCK } from './services/api';
 
 const TOAST_STYLES = {
   info: ['border-accent-200 bg-accent-50 text-accent-800', Bell],
@@ -22,15 +22,20 @@ const TOAST_STYLES = {
   error: ['border-red-200 bg-red-50 text-red-800', XCircle],
 };
 
-// Last overtime statuses this browser saw, per user: { [requestId]: 'Pending' | 'Approved' | 'Rejected' }
+// Last overtime & leave statuses this browser saw, per user: { [requestId]: 'Pending' | 'Approved' | 'Rejected' }
 const otStatusKey = (u) => `geoattend_ot_status_${u.id}`;
 const readOtStatus = (u) => JSON.parse(localStorage.getItem(otStatusKey(u)) || '{}');
 const rememberOtStatus = (u, map) => localStorage.setItem(otStatusKey(u), JSON.stringify(map));
+
+const leaveStatusKey = (u) => `geoattend_leave_status_${u.id}`;
+const readLeaveStatus = (u) => JSON.parse(localStorage.getItem(leaveStatusKey(u)) || '{}');
+const rememberLeaveStatus = (u, map) => localStorage.setItem(leaveStatusKey(u), JSON.stringify(map));
 
 export default function App() {
   const [mode, setMode] = useState('employee'); // 'employee' | 'admin'
   const [records, setRecords] = useState(() => (USE_MOCK ? generateInitialAttendanceRecords() : []));
   const [employees, setEmployees] = useState(USE_MOCK ? EMPLOYEES : []);
+  const [leaveRequests, setLeaveRequests] = useState([]);
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(USE_MOCK || !authApi.hasToken());
   // Mock mode: fixed demo employee. API mode: the logged-in peserta (null for HR).
@@ -51,6 +56,7 @@ export default function App() {
       setUser(null);
       setRecords([]);
       setEmployees([]);
+      setLeaveRequests([]);
     };
     window.addEventListener('auth:logout', onLogout);
     if (authApi.hasToken()) {
@@ -68,17 +74,18 @@ export default function App() {
     if (USE_MOCK || !user) return;
     const load =
       user.role === 'hr'
-        ? Promise.all([attendanceApi.fetchAdminReport(), employeeApi.list()]).then(
-            ([rep, emps]) => {
+        ? Promise.all([attendanceApi.fetchAdminReport(), employeeApi.list(), leaveApi.list()]).then(
+            ([rep, emps, leaves]) => {
               setRecords(rep.data || []);
               setEmployees(emps.data || []);
+              setLeaveRequests(leaves.data || []);
             }
           )
         : attendanceApi.fetchMyHistory().then((res) => setRecords(res.data || []));
     load.catch((err) => showToast(err.message, 'error'));
   }, [user]);
 
-  // Peserta: notify when HR approves/rejects an overtime request.
+  // Peserta (non-Magang): notify when HR approves/rejects an overtime request.
   useEffect(() => {
     if (USE_MOCK || user?.role !== 'peserta' || user.employee?.employmentType === 'Magang') return;
     const check = async () => {
@@ -106,10 +113,64 @@ export default function App() {
     return () => clearInterval(timer);
   }, [user]);
 
+  // Peserta (semua peserta aktif termasuk Magang): muat riwayat izin & notif saat HR approve/reject.
+  useEffect(() => {
+    if (USE_MOCK || user?.role !== 'peserta') return;
+    const check = async () => {
+      try {
+        const { data = [] } = await leaveApi.mine();
+        const seen = readLeaveStatus(user);
+        const decided = data.filter((r) => seen[r.id] === 'Pending' && r.status !== 'Pending');
+        decided.forEach((r) => {
+          const rangeLabel =
+            r.start_date === r.end_date ? r.start_date : `${r.start_date} s.d. ${r.end_date}`;
+          r.status === 'Approved'
+            ? showToast(`Pengajuan ${r.leave_type} (${rangeLabel}) telah disetujui oleh HR.`, 'success', 10000)
+            : showToast(`Pengajuan ${r.leave_type} (${rangeLabel}) ditolak oleh HR.`, 'error', 10000);
+        });
+        rememberLeaveStatus(user, Object.fromEntries(data.map((r) => [r.id, r.status])));
+        setLeaveRequests(data);
+        if (decided.length) {
+          attendanceApi.fetchMyHistory().then((res) => setRecords(res.data || []));
+        }
+      } catch {
+        // ignore; the next tick retries
+      }
+    };
+    check();
+    const timer = setInterval(check, 60000);
+    return () => clearInterval(timer);
+  }, [user]);
+
+  const refreshAttendance = async () => {
+    if (USE_MOCK || !user) return;
+    try {
+      const res =
+        user.role === 'hr'
+          ? await attendanceApi.fetchAdminReport()
+          : await attendanceApi.fetchMyHistory();
+      setRecords(res.data || []);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const refreshLeaveRequests = async () => {
+    if (USE_MOCK || !user) return;
+    try {
+      const res = user.role === 'hr' ? await leaveApi.list() : await leaveApi.mine();
+      setLeaveRequests(res.data || []);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
   const handleLogout = async () => {
     await authApi.logout().catch(() => {});
     setUser(null);
     setRecords([]);
+    setEmployees([]);
+    setLeaveRequests([]);
   };
 
   const todayISO = formatDateISO(new Date());
@@ -120,6 +181,14 @@ export default function App() {
         .filter((r) => r.employeeId === me?.id)
         .sort((a, b) => b.date.localeCompare(a.date)),
     [records, me]
+  );
+
+  const currentEmployeeLeaves = useMemo(
+    () =>
+      leaveRequests.filter(
+        (r) => !me?.id || r.employee_id === me.id || r.employee?.id === me.id
+      ),
+    [leaveRequests, me]
   );
 
   const todayRecord = useMemo(
@@ -299,6 +368,95 @@ export default function App() {
     showToast('Permintaan overtime Anda telah dikirim. Menunggu persetujuan HR.', 'info', 7000);
   };
 
+  const handleSubmitLeave = async (payload) => {
+    if (!USE_MOCK) {
+      try {
+        const formData = new FormData();
+        formData.append('leave_type', payload.leaveType);
+        formData.append('start_date', payload.startDate);
+        formData.append('end_date', payload.endDate);
+        formData.append('reason', payload.reason);
+        if (payload.attachment) {
+          formData.append('attachment', payload.attachment);
+        }
+
+        const res = await leaveApi.submit(formData);
+        if (res.data) {
+          rememberLeaveStatus(user, { ...readLeaveStatus(user), [res.data.id]: 'Pending' });
+          setLeaveRequests((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
+        }
+        showToast('Pengajuan izin berhasil dikirim. Menunggu persetujuan HR.', 'info', 7000);
+        return { ok: true, data: res.data };
+      } catch (err) {
+        showToast(err.message, 'error');
+        return { ok: false, error: err.message };
+      }
+    }
+
+    const start = new Date(`${payload.startDate}T00:00:00`);
+    const end = new Date(`${payload.endDate}T00:00:00`);
+    let totalDays = 0;
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      const day = d.getDay();
+      if (day !== 0 && day !== 6) totalDays += 1;
+    }
+
+    const newLeave = {
+      id: Date.now(),
+      employee_id: me.id,
+      employee: {
+        id: me.id,
+        name: me.name,
+        employee_no: me.employeeNo,
+        employment_type: me.employmentType || 'Outsourcing',
+      },
+      leave_type: payload.leaveType,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      total_days: totalDays,
+      reason: payload.reason,
+      attachment_name: payload.attachment?.name || null,
+      attachment_url: null,
+      status: 'Pending',
+      admin_note: null,
+      created_at: new Date().toISOString(),
+    };
+
+    setLeaveRequests((prev) => [newLeave, ...prev]);
+    showToast('Pengajuan izin berhasil dikirim. Menunggu persetujuan HR.', 'info', 7000);
+    return { ok: true, data: newLeave };
+  };
+
+  const handleUpdateLeaveStatus = async (leaveId, { status, adminNote }) => {
+    if (!USE_MOCK) {
+      try {
+        const res = await leaveApi.updateStatus(leaveId, {
+          status,
+          admin_note: adminNote || null,
+        });
+        if (res.data) {
+          setLeaveRequests((prev) => prev.map((r) => (r.id === res.data.id ? res.data : r)));
+        }
+        await refreshAttendance();
+        showToast(res.message || `Pengajuan izin ditandai sebagai ${status}.`, 'success', 6000);
+        return { ok: true, data: res.data };
+      } catch (err) {
+        showToast(err.message, 'error');
+        return { ok: false, error: err.message };
+      }
+    }
+
+    setLeaveRequests((prev) =>
+      prev.map((r) =>
+        r.id === leaveId
+          ? { ...r, status, admin_note: adminNote || null, reviewed_at: new Date().toISOString() }
+          : r
+      )
+    );
+    showToast(`Pengajuan izin ditandai sebagai ${status}.`, 'success', 5000);
+    return { ok: true };
+  };
+
   if (!USE_MOCK && !authReady) return null;
   if (!USE_MOCK && !user) return <LoginPage onLoggedIn={setUser} />;
 
@@ -338,12 +496,22 @@ export default function App() {
           employee={me}
           employeeRecords={currentEmployeeRecords}
           todayRecord={todayRecord}
+          leaveRequests={currentEmployeeLeaves}
           onClockIn={handleClockIn}
           onClockOut={handleClockOut}
           onSubmitOvertime={handleSubmitOvertime}
+          onSubmitLeave={handleSubmitLeave}
         />
       ) : (
-        <AdminView employees={employees} records={records} />
+        <AdminView
+          employees={employees}
+          records={records}
+          leaveRequests={leaveRequests}
+          onUpdateLeaveStatus={handleUpdateLeaveStatus}
+          onRefreshLeaveRequests={refreshLeaveRequests}
+          onRefreshRecords={refreshAttendance}
+          onShowToast={showToast}
+        />
       )}
     </div>
   );

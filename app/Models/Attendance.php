@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Attendance extends Model
 {
+    public const LEAVE_REMARKS = ['Izin', 'Sakit', 'Cuti'];
+
     protected $fillable = [
         'employee_id',
         'shift_id',
@@ -54,6 +56,11 @@ class Attendance extends Model
         return $this->belongsTo(Shift::class);
     }
 
+    public function isLeave(): bool
+    {
+        return in_array($this->remark, self::LEAVE_REMARKS, true);
+    }
+
     /**
      * Overtime on the attendance row = sum of APPROVED requests for that day.
      * Pending/Rejected requests never count. Call after an approval change or a new row.
@@ -62,29 +69,36 @@ class Attendance extends Model
     {
         $this->loadMissing('shift');
 
-        $approved = OvertimeRequest::where('employee_id', $this->employee_id)
+        $approved = OvertimeRequest::where('employee_id',$this->employee_id)
             ->whereDate('overtime_date', $this->attendance_date)
             ->where('status', 'Approved')
             ->get();
-        $minutes = (int) $approved->sum('duration_minutes');
+        $minutes = (int)$approved->sum('duration_minutes');
 
-        $metrics = app(AttendanceCalculatorService::class)->calculate(
-            $this->shift->shift_in,
-            $this->shift->shift_out,
-            $this->actual_in,
-            $this->actual_out,
-            $this->shift->schedule_minutes,
-            $minutes,
-            (bool) $this->is_no_clock_in,
-            (bool) $this->is_no_clock_out
-        );
-
-        $this->update([
+        $overtimeData = [
             'overtime_reason' => $approved->pluck('reason')->implode('; ') ?: null,
             'overtime_start' => $approved->min('start_time'),
             'overtime_end' => $approved->max('end_time'),
             'overtime_minutes' => $minutes,
             'overtime_hours' => round($minutes / 60, 2),
+        ];
+
+        // Jangan timpa baris Izin/Sakit/Cuti (tanpa clock-in/clock-out) menjadi Absent
+        if ($this->isLeave() && !$this->actual_in && !$this->actual_out) {
+            $this->update($overtimeData);
+            return;
+        }
+
+        $metrics = app(AttendanceCalculatorService::class)->calculate(
+            $this->shift->shift_in,$this->shift->shift_out,
+            $this->actual_in,$this->actual_out,
+            $this->shift->schedule_minutes,$minutes,
+            (bool) $this->is_no_clock_in,
+            (bool) $this->is_no_clock_out
+        );
+
+        $this->update([
+            ...$overtimeData,
             ...$metrics,
         ]);
     }

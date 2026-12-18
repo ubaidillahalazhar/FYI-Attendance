@@ -23,6 +23,8 @@ export const ATTENDANCE_HEADERS = [
   'Overtime Hour(s)',
 ];
 
+const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
+
 function escapeCsvCell(value) {
   const str = value === null || value === undefined ? '' : String(value);
   if (str.includes(',') || str.includes('"') || str.includes('\n')) {
@@ -36,13 +38,15 @@ function escapeCsvCell(value) {
  */
 export function exportAttendanceToExcel(records, filename = 'attendance-report.csv') {
   const rows = records.map((row, idx) => {
+    const isLeave = LEAVE_STATUSES.has(row.remark);
     const isAbsent = row.remark === 'Absent';
-    const isNoClockIn = !isAbsent && Boolean(row.isNoClockIn || row.remark === 'No Clock In');
-    const isNoClockOut = !isAbsent && Boolean(row.isNoClockOut || row.remark === 'No Clock Out');
+    const isNoClockIn = !isLeave && !isAbsent && Boolean(row.isNoClockIn || row.remark === 'No Clock In');
+    const isNoClockOut = !isLeave && !isAbsent && Boolean(row.isNoClockOut || row.remark === 'No Clock Out');
     const hasActualIn = Boolean(row.actualIn && row.actualIn !== '-');
     const hasActualOut = Boolean(row.actualOut && row.actualOut !== '-');
-    const isEarlyOut = !isAbsent && !isNoClockOut && Boolean(row.isEarlyOut || row.remark === 'Early Out');
-    const earlyOutMinutes = isAbsent || isNoClockOut ? 0 : Number(row.earlyOutMinutes || 0);
+    const isEarlyOut =
+      !isLeave && !isAbsent && !isNoClockOut && Boolean(row.isEarlyOut || row.remark === 'Early Out');
+    const earlyOutMinutes = isLeave || isAbsent || isNoClockOut ? 0 : Number(row.earlyOutMinutes || 0);
 
     return [
       idx + 1,
@@ -55,9 +59,9 @@ export function exportAttendanceToExcel(records, filename = 'attendance-report.c
       row.shiftOut,
       hasActualIn ? row.actualIn : isAbsent || isNoClockIn ? 'No Clock In' : '-',
       hasActualOut ? row.actualOut : isAbsent || isNoClockOut ? 'No Clock Out' : '-',
-      isAbsent || isNoClockIn ? '-' : row.minuteIn ?? 0,
-      isAbsent || isNoClockOut ? '-' : row.minuteOut ?? 0,
-      isAbsent ? '-' : row.actualWorkingMinute ?? 0,
+      isLeave || isAbsent || isNoClockIn ? '-' : row.minuteIn ?? 0,
+      isLeave || isAbsent || isNoClockOut ? '-' : row.minuteOut ?? 0,
+      isLeave || isAbsent ? '-' : row.actualWorkingMinute ?? 0,
       row.shiftScheduleMinute,
       row.remark,
       earlyOutMinutes > 0 ? earlyOutMinutes : 0,

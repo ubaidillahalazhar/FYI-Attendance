@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Users,
   CalendarCheck,
+  CalendarOff,
   Clock,
   MapPin,
   ShieldCheck,
@@ -15,6 +16,7 @@ export const HR_NAV_ITEMS = [
   { id: 'report', label: 'Attendance Report', icon: CalendarCheck },
   { id: 'employees', label: 'Peserta Directory', icon: Users },
   { id: 'overtime', label: 'Overtime Approvals', icon: Clock },
+  { id: 'leaves', label: 'Leave Approvals', icon: CalendarOff },
   { id: 'geofence', label: 'Geofence Zone', icon: MapPin },
 ];
 
@@ -24,10 +26,19 @@ export const ACCOUNT_NAV_ITEMS = [
 
 export const NAV_ITEMS = [...HR_NAV_ITEMS, ...ACCOUNT_NAV_ITEMS];
 
-export default function AdminSidebar({ page, onNavigate, totalEmployees, totalRecords }) {
+export default function AdminSidebar({
+  page,
+  onNavigate,
+  totalEmployees,
+  totalRecords,
+  pendingLeaves = 0,
+}) {
+  const badgeCount = (id) => (id === 'leaves' ? pendingLeaves : 0);
+
   const renderNavButton = (item) => {
     const Icon = item.icon;
     const active = item.id === page;
+    const count = badgeCount(item.id);
     return (
       <button
         key={item.id}
@@ -44,10 +55,19 @@ export default function AdminSidebar({ page, onNavigate, totalEmployees, totalRe
           <span className="absolute inset-y-2 left-0 w-1 rounded-r bg-accent-400" aria-hidden="true" />
         )}
         <Icon
-          className={`h-4 w-4 ${active ? 'text-accent-400' : 'text-slate-400'}`}
+          className={`h-4 w-4 shrink-0 ${active ? 'text-accent-400' : 'text-slate-400'}`}
           aria-hidden="true"
         />
-        <span>{item.label}</span>
+        <span className="flex-1 text-left">{item.label}</span>
+        {count > 0 && (
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
+              active ? 'bg-amber-400 text-brand-900' : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            {count}
+          </span>
+        )}
       </button>
     );
   };
@@ -62,6 +82,7 @@ export default function AdminSidebar({ page, onNavigate, totalEmployees, totalRe
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = item.id === page;
+          const count = badgeCount(item.id);
           return (
             <button
               key={item.id}
@@ -73,7 +94,16 @@ export default function AdminSidebar({ page, onNavigate, totalEmployees, totalRe
               }`}
             >
               <Icon className="h-4 w-4" aria-hidden="true" />
-              {item.label}
+              <span>{item.label}</span>
+              {count > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums ${
+                    active ? 'bg-amber-400 text-brand-900' : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
             </button>
           );
         })}
