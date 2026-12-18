@@ -123,7 +123,9 @@ class AttendanceController extends Controller
             $nowTime,
             null,
             $employee->shift->schedule_minutes,
-            0
+            0,
+            false,
+            false
         );
 
         $attendance = Attendance::updateOrCreate(
@@ -144,7 +146,7 @@ class AttendanceController extends Controller
         return response()->json([
             'message' => 'Clock In recorded successfully.',
             'geofence' => $geo,
-            'data' => new AttendanceReportResource($attendance),
+            'data' => new AttendanceReportResource($attendance->fresh(['employee', 'shift'])),
         ], 201);
     }
 
@@ -203,7 +205,9 @@ class AttendanceController extends Controller
             $attendance->actual_in,
             $nowTime,
             $attendance->shift->schedule_minutes,
-            $attendance->overtime_minutes
+            $attendance->overtime_minutes,
+            (bool) $attendance->is_no_clock_in,
+            false
         );
 
         $attendance->update([
@@ -220,7 +224,7 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns including Early Out deduction.
+     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns including Early Out & Missing Clock status.
      */
     public function exportCsv(Request $request): StreamedResponse
     {
@@ -255,6 +259,10 @@ class AttendanceController extends Controller
             ]);
 
             foreach ($rows as $index => $row) {
+                $isAbsent = $row->remark === 'Absent';
+                $isNoClockIn = !$isAbsent && ($row->is_no_clock_in || $row->remark === 'No Clock In');
+                $isNoClockOut = !$isAbsent && ($row->is_no_clock_out || $row->remark === 'No Clock Out');
+
                 fputcsv($handle, [
                     $index + 1,
                     $row->employee->employee_no,
@@ -264,11 +272,11 @@ class AttendanceController extends Controller
                     $row->shift->name,
                     substr($row->shift->shift_in, 0, 5),
                     substr($row->shift->shift_out, 0, 5),
-                    $row->actual_in ? substr($row->actual_in, 0, 5) : '-',
-                    $row->actual_out ? substr($row->actual_out, 0, 5) : '-',
-                    $row->minute_in,
-                    $row->minute_out,
-                    $row->actual_working_minute,
+                    $row->actual_in ? substr($row->actual_in, 0, 5) : (($isAbsent || $isNoClockIn) ? 'No Clock In' : '-'),
+                    $row->actual_out ? substr($row->actual_out, 0, 5) : (($isAbsent || $isNoClockOut) ? 'No Clock Out' : '-'),
+                    ($isAbsent || $isNoClockIn) ? '-' : $row->minute_in,
+                    ($isAbsent || $isNoClockOut) ? '-' : $row->minute_out,
+                    $isAbsent ? '-' : $row->actual_working_minute,
                     $row->shift_schedule_minute,
                     $row->remark,
                     (int) $row->early_out_minutes,

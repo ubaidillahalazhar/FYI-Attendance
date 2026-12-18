@@ -12,7 +12,13 @@ const dayLabel = (iso) => {
   };
 };
 
-const isEarlyOutRecord = (r) => Boolean(r.isEarlyOut || r.remark === 'Early Out');
+const isAbsentRecord = (r) => r.remark === 'Absent';
+const isNoClockInRecord = (r) =>
+  !isAbsentRecord(r) && Boolean(r.isNoClockIn || r.remark === 'No Clock In');
+const isNoClockOutRecord = (r) =>
+  !isAbsentRecord(r) && Boolean(r.isNoClockOut || r.remark === 'No Clock Out');
+const isEarlyOutRecord = (r) =>
+  !isAbsentRecord(r) && !isNoClockOutRecord(r) && Boolean(r.isEarlyOut || r.remark === 'Early Out');
 
 const formatEarlyOut = (minutes) => {
   if (!minutes || minutes <= 0) return '';
@@ -24,12 +30,14 @@ const formatEarlyOut = (minutes) => {
 };
 
 export default function AttendanceHistoryModal({ isOpen, onClose, employee, records }) {
-  const late = records.filter((r) => r.minuteIn > 0).length;
+  const presentDays = records.filter((r) => !isAbsentRecord(r)).length;
+  const absentCount = records.filter(isAbsentRecord).length;
+  const late = records.filter((r) => !isAbsentRecord(r) && !isNoClockInRecord(r) && r.minuteIn > 0).length;
   const earlyOutCount = records.filter(isEarlyOutRecord).length;
   const otHours = records.reduce((sum, r) => sum + Number(r.overtimeHours || 0), 0);
 
   return (
-    <Sheet open={isOpen} onClose={onClose} labelledBy="history-title" className="sm:max-w-lg">
+    <Sheet open={isOpen} onClose={onClose} labelledBy="history-title" className="sm:max-w-xl">
       <div className="flex max-h-[88vh] flex-col">
         <header className="flex items-start justify-between gap-3 px-5 pb-3 pt-4">
           <div>
@@ -46,14 +54,20 @@ export default function AttendanceHistoryModal({ isOpen, onClose, employee, reco
           </button>
         </header>
 
-        <dl className="mx-5 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+        <dl className="mx-5 grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
           {[
-            { label: 'Hari hadir', value: records.length, cls: 'text-brand-900' },
+            { label: 'Hari hadir', value: presentDays, cls: 'text-brand-900' },
+            { label: 'Bolos', value: absentCount, cls: 'text-red-700' },
             { label: 'Terlambat', value: late, cls: 'text-amber-700' },
             { label: 'Pulang cepat', value: earlyOutCount, cls: 'text-rose-700' },
             { label: 'Lembur', value: `${otHours.toFixed(1)} j`, cls: 'text-accent-700' },
-          ].map((s) => (
-            <div key={s.label} className="rounded-2xl bg-slate-50 px-2 py-2.5 ring-1 ring-slate-200">
+          ].map((s, idx) => (
+            <div
+              key={s.label}
+              className={`rounded-2xl bg-slate-50 px-1.5 py-2.5 ring-1 ring-slate-200 ${
+                idx === 4 ? 'col-span-2 sm:col-span-1' : ''
+              }`}
+            >
               <dt className="text-xs text-slate-600">{s.label}</dt>
               <dd className={`text-lg font-bold tabular-nums ${s.cls}`}>{s.value}</dd>
             </div>
@@ -67,12 +81,21 @@ export default function AttendanceHistoryModal({ isOpen, onClose, employee, reco
             <ul className="divide-y divide-slate-100">
               {records.map((rec) => {
                 const d = dayLabel(rec.date);
+                const absent = isAbsentRecord(rec);
+                const noClockIn = isNoClockInRecord(rec);
+                const noClockOut = isNoClockOutRecord(rec);
                 const earlyOut = isEarlyOutRecord(rec);
                 const earlyOutMinutes = Number(rec.earlyOutMinutes || 0);
+                const inLabel = rec.actualIn || (absent || noClockIn ? 'No Clock In' : '--:--');
+                const outLabel = rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
 
                 return (
                   <li key={rec.id} className="flex gap-3 py-3">
-                    <div className="flex w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-accent-50 py-1.5 text-accent-800">
+                    <div
+                      className={`flex w-12 shrink-0 flex-col items-center justify-center rounded-xl py-1.5 ${
+                        absent ? 'bg-red-50 text-red-700' : 'bg-accent-50 text-accent-800'
+                      }`}
+                    >
                       <span className="text-lg font-bold leading-none">{d.day}</span>
                       <span className="text-xs">{d.month}</span>
                     </div>
@@ -81,13 +104,25 @@ export default function AttendanceHistoryModal({ isOpen, onClose, employee, reco
                         <p className="shrink-0 text-sm font-semibold text-slate-800">{d.weekday}</p>
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <StatusBadge status={rec.remark} />
+                          {noClockIn && rec.remark !== 'No Clock In' && (
+                            <StatusBadge status="No Clock In" />
+                          )}
+                          {noClockOut && rec.remark !== 'No Clock Out' && (
+                            <StatusBadge status="No Clock Out" />
+                          )}
                           {earlyOut && rec.remark !== 'Early Out' && (
                             <StatusBadge status="Early Out" />
                           )}
                         </div>
                       </div>
-                      <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-sm tabular-nums text-slate-700">
-                        <span>{rec.actualIn || '--:--'} → {rec.actualOut || '--:--'}</span>
+                      <p
+                        className={`mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-mono text-sm tabular-nums ${
+                          absent ? 'text-red-600' : 'text-slate-700'
+                        }`}
+                      >
+                        <span>
+                          {inLabel} → {outLabel}
+                        </span>
                         {earlyOut && earlyOutMinutes > 0 && (
                           <span className="font-sans text-xs font-semibold text-rose-600">
                             {formatEarlyOut(earlyOutMinutes)} pulang cepat

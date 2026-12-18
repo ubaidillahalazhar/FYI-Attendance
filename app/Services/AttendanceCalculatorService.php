@@ -12,7 +12,9 @@ class AttendanceCalculatorService
         ?string $actualIn,
         ?string $actualOut,
         int $scheduleMinutes = 540,
-        int $overtimeMinutes = 0
+        int $overtimeMinutes = 0,
+        bool $isNoClockIn = false,
+        bool $isNoClockOut = false
     ): array {
         $baseDate = '2026-01-01 ';
         $sIn = Carbon::parse($baseDate . $shiftIn);
@@ -38,6 +40,9 @@ class AttendanceCalculatorService
             }
         }
 
+        $flagNoClockIn = !$aIn && $isNoClockIn;
+        $flagNoClockOut = !$aOut && $isNoClockOut;
+
         $minuteIn = $aIn ? (int) $sIn->diffInMinutes($aIn, false) : 0;
 
         $isEarlyOut = false;
@@ -57,8 +62,10 @@ class AttendanceCalculatorService
         $actualWorkingMinute = ($aIn && $aOut) ? max(0, (int) $aIn->diffInMinutes($aOut, false)) : 0;
 
         $remark = 'Present';
-        if (!$aIn) {
+        if (!$aIn && !$aOut) {
             $remark = 'Absent';
+        } elseif (!$aIn && $aOut) {
+            $remark = 'No Clock In';
         } elseif ($minuteIn > 0 && $overtimeMinutes > 0) {
             $remark = 'Late & Overtime';
         } elseif ($minuteIn > 0) {
@@ -68,7 +75,7 @@ class AttendanceCalculatorService
         } elseif ($isEarlyOut) {
             $remark = 'Early Out';
         } elseif (!$aOut) {
-            $remark = 'Working';
+            $remark = $flagNoClockOut ? 'No Clock Out' : 'Working';
         }
 
         return [
@@ -78,6 +85,8 @@ class AttendanceCalculatorService
             'shift_schedule_minute' => $scheduleMinutes,
             'is_early_out' => $isEarlyOut,
             'early_out_minutes' => $earlyOutMinutes,
+            'is_no_clock_in' => $flagNoClockIn,
+            'is_no_clock_out' => $flagNoClockOut,
             'remark' => $remark,
         ];
     }

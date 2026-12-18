@@ -7,6 +7,8 @@ const STYLES = {
   Late: 'bg-amber-50 text-amber-700 ring-amber-600/20',
   'Late & Overtime': 'bg-orange-50 text-orange-700 ring-orange-600/20',
   'Early Out': 'bg-rose-50 text-rose-700 ring-rose-600/20',
+  'No Clock In': 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-600/20',
+  'No Clock Out': 'bg-indigo-50 text-indigo-700 ring-indigo-600/20',
   Absent: 'bg-red-50 text-red-700 ring-red-600/20',
   Pending: 'bg-amber-50 text-amber-700 ring-amber-600/20',
   Approved: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',

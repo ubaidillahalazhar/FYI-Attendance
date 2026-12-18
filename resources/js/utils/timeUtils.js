@@ -27,7 +27,7 @@ export function formatDateISO(date) {
 }
 
 /**
- * Calculate attendance metrics (Minute In, Minute Out, Actual Working Minute, Remark)
+ * Calculate attendance metrics (aligned with backend AttendanceCalculatorService)
  */
 export function calculateAttendanceMetrics({
   shiftIn,
@@ -36,29 +36,66 @@ export function calculateAttendanceMetrics({
   actualOut,
   shiftScheduleMinute = 540,
   overtimeMinutes = 0,
+  isNoClockIn = false,
+  isNoClockOut = false,
 }) {
   const sIn = timeToMinutes(shiftIn);
   const sOut = timeToMinutes(shiftOut);
   const aIn = timeToMinutes(actualIn);
   const aOut = timeToMinutes(actualOut);
 
-  const minuteIn = aIn !== null && sIn !== null ? aIn - sIn : 0;
-  const minuteOut = aOut !== null && sOut !== null ? aOut - sOut : 0;
-  const actualWorkingMinute = aIn !== null && aOut !== null ? Math.max(0, aOut - aIn) : 0;
+  const isOvernight = sIn !== null && sOut !== null && sOut <= sIn;
+  const adjSOut = isOvernight ? sOut + 1440 : sOut;
+  let adjAIn = aIn;
+  let adjAOut = aOut;
+
+  if (isOvernight) {
+    if (adjAIn !== null && sOut !== null && adjAIn < sOut) {
+      adjAIn += 1440;
+    }
+    if (adjAOut !== null && adjAOut < (adjAIn ?? sIn ?? 0)) {
+      adjAOut += 1440;
+    }
+  }
+
+  const hasIn = adjAIn !== null;
+  const hasOut = adjAOut !== null;
+  const flagNoClockIn = !hasIn && Boolean(isNoClockIn);
+  const flagNoClockOut = !hasOut && Boolean(isNoClockOut);
+
+  const minuteIn = hasIn && sIn !== null ? adjAIn - sIn : 0;
+
+  let isEarlyOut = false;
+  let earlyOutMinutes = 0;
+  let minuteOut = 0;
+
+  if (hasOut && adjSOut !== null) {
+    if (adjAOut < adjSOut) {
+      isEarlyOut = true;
+      earlyOutMinutes = adjSOut - adjAOut;
+      minuteOut = -earlyOutMinutes;
+    } else {
+      minuteOut = adjAOut - adjSOut;
+    }
+  }
+
+  const actualWorkingMinute = hasIn && hasOut ? Math.max(0, adjAOut - adjAIn) : 0;
 
   let remark = 'Present';
-  if (!actualIn) {
+  if (!hasIn && !hasOut) {
     remark = 'Absent';
+  } else if (!hasIn && hasOut) {
+    remark = 'No Clock In';
   } else if (minuteIn > 0 && overtimeMinutes > 0) {
     remark = 'Late & Overtime';
   } else if (minuteIn > 0) {
     remark = 'Late';
   } else if (overtimeMinutes > 0) {
     remark = 'Overtime';
-  } else if (actualOut && minuteOut < 0) {
+  } else if (isEarlyOut) {
     remark = 'Early Out';
-  } else if (!actualOut) {
-    remark = 'Working';
+  } else if (!hasOut) {
+    remark = flagNoClockOut ? 'No Clock Out' : 'Working';
   }
 
   return {
@@ -66,6 +103,10 @@ export function calculateAttendanceMetrics({
     minuteOut,
     actualWorkingMinute,
     shiftScheduleMinute,
+    isEarlyOut,
+    earlyOutMinutes,
+    isNoClockIn: flagNoClockIn,
+    isNoClockOut: flagNoClockOut,
     remark,
   };
 }

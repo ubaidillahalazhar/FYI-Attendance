@@ -3,7 +3,13 @@ import { X, Download, Briefcase, Mail, Clock, CalendarDays } from 'lucide-react'
 import StatusBadge from '../common/StatusBadge';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
 
-const isEarlyOutRecord = (r) => Boolean(r.isEarlyOut || r.remark === 'Early Out');
+const isAbsentRecord = (r) => r.remark === 'Absent';
+const isNoClockInRecord = (r) =>
+  !isAbsentRecord(r) && Boolean(r.isNoClockIn || r.remark === 'No Clock In');
+const isNoClockOutRecord = (r) =>
+  !isAbsentRecord(r) && Boolean(r.isNoClockOut || r.remark === 'No Clock Out');
+const isEarlyOutRecord = (r) =>
+  !isAbsentRecord(r) && !isNoClockOutRecord(r) && Boolean(r.isEarlyOut || r.remark === 'Early Out');
 
 const formatEarlyOut = (minutes) => {
   if (!minutes || minutes <= 0) return '';
@@ -28,13 +34,16 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
 
   if (!employee) return null;
 
+  const workDays = records.filter((r) => !isAbsentRecord(r)).length;
+  const absentDays = records.filter(isAbsentRecord).length;
+  const noClockOutDays = records.filter(isNoClockOutRecord).length;
   const totalWorkingHours = (
-    records.reduce((sum, r) => sum + Number(r.actualWorkingMinute || 0), 0) / 60
+    records.reduce((sum, r) => sum + (isAbsentRecord(r) ? 0 : Number(r.actualWorkingMinute || 0)), 0) / 60
   ).toFixed(1);
   const totalOvertimeHours = records
     .reduce((sum, r) => sum + Number(r.overtimeHours || 0), 0)
     .toFixed(2);
-  const lateDays = records.filter((r) => r.minuteIn > 0).length;
+  const lateDays = records.filter((r) => !isAbsentRecord(r) && !isNoClockInRecord(r) && r.minuteIn > 0).length;
   const earlyOutDays = records.filter(isEarlyOutRecord).length;
 
   const handleDownloadIndividualExcel = () => {
@@ -116,10 +125,18 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
             </button>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <p className="text-xs font-medium text-slate-500">Work Days</p>
-              <p className="mt-0.5 text-lg font-bold text-brand-900">{records.length}</p>
+              <p className="mt-0.5 text-lg font-bold text-brand-900">{workDays}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-xs font-medium text-slate-500">Absent</p>
+              <p className="mt-0.5 text-lg font-bold text-red-600">{absentDays}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-xs font-medium text-slate-500">No Clock Out</p>
+              <p className="mt-0.5 text-lg font-bold text-indigo-600">{noClockOutDays}</p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               <p className="text-xs font-medium text-slate-500">Working Hrs</p>
@@ -133,7 +150,7 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
               <p className="text-xs font-medium text-slate-500">Early Out</p>
               <p className="mt-0.5 text-lg font-bold text-rose-600">{earlyOutDays}</p>
             </div>
-            <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-3 sm:col-span-1">
+            <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-3">
               <p className="text-xs font-medium text-slate-500">Overtime</p>
               <p className="mt-0.5 text-lg font-bold text-accent-700">{totalOvertimeHours}h</p>
             </div>
@@ -156,17 +173,23 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {records.map((rec) => {
+                  const absent = isAbsentRecord(rec);
+                  const noClockIn = isNoClockInRecord(rec);
+                  const noClockOut = isNoClockOutRecord(rec);
                   const earlyOut = isEarlyOutRecord(rec);
+                  const inLabel = rec.actualIn || (absent || noClockIn ? 'No Clock In' : '--:--');
+                  const outLabel = rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
+
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50">
                       <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-medium text-slate-800">
                         {rec.date}
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-slate-700">
+                      <td className={`whitespace-nowrap px-3.5 py-2.5 font-mono ${absent ? 'text-red-600' : 'text-slate-700'}`}>
                         <div className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3 text-slate-400" />
+                          <Clock className={`h-3 w-3 ${absent ? 'text-red-400' : 'text-slate-400'}`} />
                           <span>
-                            {rec.actualIn || '--:--'} &rarr; {rec.actualOut || '--:--'}
+                            {inLabel} &rarr; {outLabel}
                           </span>
                         </div>
                         {earlyOut && rec.earlyOutMinutes > 0 && (
@@ -177,20 +200,30 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
                       </td>
                       <td
                         className={`whitespace-nowrap px-3.5 py-2.5 font-mono font-medium ${
-                          rec.minuteIn > 0 ? 'text-amber-600' : 'text-emerald-600'
+                          absent || noClockIn
+                            ? 'text-slate-400'
+                            : rec.minuteIn > 0
+                              ? 'text-amber-600'
+                              : 'text-emerald-600'
                         }`}
                       >
-                        {rec.minuteIn > 0 ? `+${rec.minuteIn}` : rec.minuteIn}
+                        {absent || noClockIn ? '-' : rec.minuteIn > 0 ? `+${rec.minuteIn}` : rec.minuteIn}
                       </td>
-                      <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-slate-700">
-                        {rec.actualWorkingMinute}m
+                      <td className={`whitespace-nowrap px-3.5 py-2.5 font-mono ${absent ? 'text-slate-400' : 'text-slate-700'}`}>
+                        {absent ? '-' : `${rec.actualWorkingMinute}m`}
                       </td>
                       <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-semibold text-accent-700">
                         {rec.overtimeHours > 0 ? `${rec.overtimeHours}h` : '-'}
                       </td>
                       <td className="whitespace-nowrap px-3.5 py-2.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <StatusBadge status={rec.remark} />
+                          {noClockIn && rec.remark !== 'No Clock In' && (
+                            <StatusBadge status="No Clock In" />
+                          )}
+                          {noClockOut && rec.remark !== 'No Clock Out' && (
+                            <StatusBadge status="No Clock Out" />
+                          )}
                           {earlyOut && rec.remark !== 'Early Out' && (
                             <StatusBadge status="Early Out" />
                           )}

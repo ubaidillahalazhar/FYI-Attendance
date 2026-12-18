@@ -36,8 +36,13 @@ function escapeCsvCell(value) {
  */
 export function exportAttendanceToExcel(records, filename = 'attendance-report.csv') {
   const rows = records.map((row, idx) => {
-    const isEarlyOut = Boolean(row.isEarlyOut || row.remark === 'Early Out');
-    const earlyOutMinutes = Number(row.earlyOutMinutes || 0);
+    const isAbsent = row.remark === 'Absent';
+    const isNoClockIn = !isAbsent && Boolean(row.isNoClockIn || row.remark === 'No Clock In');
+    const isNoClockOut = !isAbsent && Boolean(row.isNoClockOut || row.remark === 'No Clock Out');
+    const hasActualIn = Boolean(row.actualIn && row.actualIn !== '-');
+    const hasActualOut = Boolean(row.actualOut && row.actualOut !== '-');
+    const isEarlyOut = !isAbsent && !isNoClockOut && Boolean(row.isEarlyOut || row.remark === 'Early Out');
+    const earlyOutMinutes = isAbsent || isNoClockOut ? 0 : Number(row.earlyOutMinutes || 0);
 
     return [
       idx + 1,
@@ -48,11 +53,11 @@ export function exportAttendanceToExcel(records, filename = 'attendance-report.c
       row.shiftName,
       row.shiftIn,
       row.shiftOut,
-      row.actualIn || '-',
-      row.actualOut || '-',
-      row.minuteIn,
-      row.minuteOut,
-      row.actualWorkingMinute,
+      hasActualIn ? row.actualIn : isAbsent || isNoClockIn ? 'No Clock In' : '-',
+      hasActualOut ? row.actualOut : isAbsent || isNoClockOut ? 'No Clock Out' : '-',
+      isAbsent || isNoClockIn ? '-' : row.minuteIn ?? 0,
+      isAbsent || isNoClockOut ? '-' : row.minuteOut ?? 0,
+      isAbsent ? '-' : row.actualWorkingMinute ?? 0,
       row.shiftScheduleMinute,
       row.remark,
       earlyOutMinutes > 0 ? earlyOutMinutes : 0,
@@ -60,7 +65,7 @@ export function exportAttendanceToExcel(records, filename = 'attendance-report.c
       row.overtimeReason || '-',
       row.overtimeStart || '-',
       row.overtimeEnd || '-',
-      row.overtimeMinutes,
+      row.overtimeMinutes ?? 0,
       Number(row.overtimeHours || 0).toFixed(2),
     ];
   });

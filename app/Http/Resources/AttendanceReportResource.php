@@ -28,6 +28,8 @@ class AttendanceReportResource extends JsonResource
             'shiftScheduleMinute' => (int) $this->shift_schedule_minute,
             'isEarlyOut' => (bool) $this->is_early_out,
             'earlyOutMinutes' => (int) $this->early_out_minutes,
+            'isNoClockIn' => (bool) $this->is_no_clock_in,
+            'isNoClockOut' => (bool) $this->is_no_clock_out,
             'remark' => $this->remark,
             'overtimeReason' => $this->overtime_reason ?: '-',
             'overtimeStart' => $this->overtime_start ? substr($this->overtime_start, 0, 5) : '-',

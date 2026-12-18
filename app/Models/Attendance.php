@@ -25,6 +25,8 @@ class Attendance extends Model
         'shift_schedule_minute',
         'is_early_out',
         'early_out_minutes',
+        'is_no_clock_in',
+        'is_no_clock_out',
         'remark',
         'overtime_reason',
         'overtime_start',
@@ -38,6 +40,8 @@ class Attendance extends Model
         'overtime_hours' => 'float',
         'is_early_out' => 'boolean',
         'early_out_minutes' => 'integer',
+        'is_no_clock_in' => 'boolean',
+        'is_no_clock_out' => 'boolean',
     ];
 
     public function employee(): BelongsTo
@@ -56,6 +60,8 @@ class Attendance extends Model
      */
     public function syncOvertime(): void
     {
+        $this->loadMissing('shift');
+
         $approved = OvertimeRequest::where('employee_id', $this->employee_id)
             ->whereDate('overtime_date', $this->attendance_date)
             ->where('status', 'Approved')
@@ -68,7 +74,9 @@ class Attendance extends Model
             $this->actual_in,
             $this->actual_out,
             $this->shift->schedule_minutes,
-            $minutes
+            $minutes,
+            (bool) $this->is_no_clock_in,
+            (bool) $this->is_no_clock_out
         );
 
         $this->update([

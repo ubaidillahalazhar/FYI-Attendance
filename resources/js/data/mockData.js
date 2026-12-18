@@ -98,7 +98,7 @@ const OVERTIME_REASONS = [
 ];
 
 /**
- * Generates realistic 1-month attendance data (past 22 workdays) for all employees.
+ * Generates realistic 1-month attendance data (past 20 workdays) for all employees.
  */
 export function generateInitialAttendanceRecords() {
   const records = [];
@@ -118,25 +118,35 @@ export function generateInitialAttendanceRecords() {
       const shiftStartHour = Number(emp.shiftIn.split(':')[0]);
       const shiftEndHour = Number(emp.shiftOut.split(':')[0]);
 
+      const isAbsentCase = seed === 9;
+      const isNoClockOutCase = seed === 5 || seed === 7;
+
       // Vary clock-in slightly (early, on-time, or late)
-      let inOffsetMin = -5;
-      if (seed === 2 || seed === 7) inOffsetMin = 12 + (seed * 2); // Late
-      else if (seed === 4) inOffsetMin = 0;
-      else inOffsetMin = -(seed + 2);
+      let actualIn = '';
+      if (!isAbsentCase) {
+        let inOffsetMin = -5;
+        if (seed === 2 || seed === 7) inOffsetMin = 12 + seed * 2; // Late
+        else if (seed === 4) inOffsetMin = 0;
+        else inOffsetMin = -(seed + 2);
 
-      const inTotalMin = shiftStartHour * 60 + inOffsetMin;
-      const actualIn = `${String(Math.floor(inTotalMin / 60)).padStart(2, '0')}:${String(
-        inTotalMin % 60
-      ).padStart(2, '0')}`;
+        const inTotalMin = shiftStartHour * 60 + inOffsetMin;
+        actualIn = `${String(Math.floor(inTotalMin / 60)).padStart(2, '0')}:${String(
+          inTotalMin % 60
+        ).padStart(2, '0')}`;
+      }
 
-      // Occasional overtime
-      const hasOvertime = seed === 1 || seed === 6;
+      // Occasional overtime (disabled for Absent / No Clock Out mock rows)
+      const hasOvertime = !isAbsentCase && !isNoClockOutCase && (seed === 1 || seed === 6);
       const overtimeMinutes = hasOvertime ? (seed === 1 ? 120 : 90) : 0;
       const overtimeHours = Number((overtimeMinutes / 60).toFixed(2));
-      const outTotalMin = shiftEndHour * 60 + (hasOvertime ? overtimeMinutes : seed === 8 ? -10 : 5);
-      const actualOut = `${String(Math.floor(outTotalMin / 60)).padStart(2, '0')}:${String(
-        outTotalMin % 60
-      ).padStart(2, '0')}`;
+
+      let actualOut = '';
+      if (!isAbsentCase && !isNoClockOutCase) {
+        const outTotalMin = shiftEndHour * 60 + (hasOvertime ? overtimeMinutes : seed === 8 ? -10 : 5);
+        actualOut = `${String(Math.floor(outTotalMin / 60)).padStart(2, '0')}:${String(
+          outTotalMin % 60
+        ).padStart(2, '0')}`;
+      }
 
       const overtimeStart = hasOvertime ? emp.shiftOut : '-';
       const overtimeEnd = hasOvertime ? actualOut : '-';
@@ -151,6 +161,8 @@ export function generateInitialAttendanceRecords() {
         actualOut,
         shiftScheduleMinute: emp.shiftScheduleMinute,
         overtimeMinutes,
+        isNoClockIn: isAbsentCase,
+        isNoClockOut: isAbsentCase || isNoClockOutCase,
       });
 
       records.push({
@@ -170,6 +182,10 @@ export function generateInitialAttendanceRecords() {
         minuteOut: metrics.minuteOut,
         actualWorkingMinute: metrics.actualWorkingMinute,
         shiftScheduleMinute: metrics.shiftScheduleMinute,
+        isEarlyOut: metrics.isEarlyOut,
+        earlyOutMinutes: metrics.earlyOutMinutes,
+        isNoClockIn: metrics.isNoClockIn,
+        isNoClockOut: metrics.isNoClockOut,
         remark: metrics.remark,
         overtimeReason,
         overtimeStart,

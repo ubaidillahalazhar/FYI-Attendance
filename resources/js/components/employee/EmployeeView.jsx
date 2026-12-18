@@ -26,6 +26,14 @@ const fmtDuration = (min) => (min > 0 ? `${Math.floor(min / 60)}j ${pad(min % 60
 const shortDate = (iso) =>
   new Date(`${iso}T00:00`).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
 
+const isAbsentRecord = (r) => r?.remark === 'Absent';
+const isNoClockInRecord = (r) =>
+  Boolean(r) && !isAbsentRecord(r) && Boolean(r.isNoClockIn || r.remark === 'No Clock In');
+const isNoClockOutRecord = (r) =>
+  Boolean(r) && !isAbsentRecord(r) && Boolean(r.isNoClockOut || r.remark === 'No Clock Out');
+const isEarlyOutRecord = (r) =>
+  Boolean(r) && !isAbsentRecord(r) && !isNoClockOutRecord(r) && Boolean(r.isEarlyOut || r.remark === 'Early Out');
+
 export default function EmployeeView({
   employee,
   employeeRecords,
@@ -84,16 +92,22 @@ export default function EmployeeView({
     }
   };
 
+  const todayAbsent = isAbsentRecord(todayRecord);
+  const todayNoClockIn = isNoClockInRecord(todayRecord);
+  const todayNoClockOut = isNoClockOutRecord(todayRecord);
+
   const hasClockedIn = Boolean(todayRecord?.actualIn);
   const hasClockedOut = Boolean(todayRecord?.actualOut);
   const done = hasClockedIn && hasClockedOut;
   const locked = !isInsideGeofence || gpsLoading;
 
-  // Live worked time while on shift; final value once clocked out.
+  // Live worked time while on shift; stop ticking if finalized as No Clock Out.
+  const inMin = hasClockedIn ? timeToMinutes(todayRecord.actualIn) : null;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
   const workedMin = done
     ? todayRecord.actualWorkingMinute
-    : hasClockedIn
-      ? Math.max(0, now.getHours() * 60 + now.getMinutes() - timeToMinutes(todayRecord.actualIn))
+    : hasClockedIn && !todayNoClockOut && inMin !== null
+      ? Math.max(0, (nowMin < inMin ? nowMin + 1440 : nowMin) - inMin)
       : 0;
 
   const firstName = employee.name.split(' ')[0];
@@ -114,6 +128,9 @@ export default function EmployeeView({
     ? { label: 'Clock In Sekarang', icon: LogIn, onClick: () => clockWithLocation(onClockIn), cls: 'bg-accent-600 hover:bg-accent-700 shadow-accent-600/25' }
     : { label: 'Clock Out', icon: LogOut, onClick: () => clockWithLocation(onClockOut), cls: 'bg-brand-900 hover:bg-brand-800 shadow-brand-900/25' };
   const ActionIcon = action.icon;
+
+  const todayInText = todayRecord?.actualIn || (todayAbsent || todayNoClockIn ? 'No Clock In' : '--:--');
+  const todayOutText = todayRecord?.actualOut || (todayAbsent || todayNoClockOut ? 'No Clock Out' : '--:--');
 
   return (
     <main className="mx-auto w-full max-w-md px-4 pb-10 pt-5 sm:max-w-lg">
@@ -185,33 +202,57 @@ export default function EmployeeView({
 
       {/* Today */}
       <section className="mt-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-base font-bold text-brand-900">Absensi Hari Ini</h3>
-          {hasClockedIn &&
-            (todayRecord.minuteIn > 0 ? (
-              <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
-                Terlambat {todayRecord.minuteIn} mnt
-              </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {todayAbsent ? (
+              <StatusBadge status="Absent" />
             ) : (
-              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                Tepat waktu
-              </span>
-            ))}
+              <>
+                {hasClockedIn &&
+                  (todayRecord.minuteIn > 0 ? (
+                    <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
+                      Terlambat {todayRecord.minuteIn} mnt
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                      Tepat waktu
+                    </span>
+                  ))}
+                {todayNoClockIn && <StatusBadge status="No Clock In" />}
+                {todayNoClockOut && <StatusBadge status="No Clock Out" />}
+              </>
+            )}
+          </div>
         </div>
 
         {/* Progress: Masuk -> Pulang -> Durasi */}
         <ol className="mt-4 grid grid-cols-3 gap-2 text-center">
           {[
-            { label: 'Masuk', value: todayRecord?.actualIn, on: hasClockedIn },
-            { label: 'Pulang', value: todayRecord?.actualOut, on: hasClockedOut },
-            { label: done ? 'Total kerja' : 'Durasi', value: hasClockedIn ? fmtDuration(workedMin) : '', on: done },
+            { label: 'Masuk', value: todayInText, on: hasClockedIn, missing: todayAbsent || todayNoClockIn },
+            { label: 'Pulang', value: todayOutText, on: hasClockedOut, missing: todayAbsent || todayNoClockOut },
+            { label: done ? 'Total kerja' : 'Durasi', value: hasClockedIn && !todayNoClockOut ? fmtDuration(workedMin) : '', on: done, missing: false },
           ].map((s) => (
             <li
               key={s.label}
-              className={`rounded-2xl px-2 py-3 ring-1 ${s.on ? 'bg-accent-50 ring-accent-200' : 'bg-slate-50 ring-slate-200'}`}
+              className={`rounded-2xl px-2 py-3 ring-1 ${
+                s.on
+                  ? 'bg-accent-50 ring-accent-200'
+                  : s.missing
+                    ? 'bg-red-50/70 ring-red-200'
+                    : 'bg-slate-50 ring-slate-200'
+              }`}
             >
               <p className="text-xs font-medium text-slate-600">{s.label}</p>
-              <p className={`mt-1 font-mono text-lg font-bold tabular-nums ${s.on ? 'text-accent-700' : 'text-slate-500'}`}>
+              <p
+                className={`mt-1 font-mono font-bold tabular-nums ${
+                  s.missing
+                    ? 'text-xs leading-6 text-red-700'
+                    : s.on
+                      ? 'text-lg text-accent-700'
+                      : 'text-lg text-slate-500'
+                }`}
+              >
                 {s.value || '--:--'}
               </p>
             </li>
@@ -302,17 +343,37 @@ export default function EmployeeView({
           <p className="mt-3 text-sm text-slate-600">Belum ada absensi. Mulai dengan Clock In hari ini.</p>
         ) : (
           <ul className="mt-2 divide-y divide-slate-100">
-            {recent.map((rec) => (
-              <li key={rec.id} className="flex items-center justify-between gap-3 py-3">
-                <div>
-                  <p className="text-sm font-semibold text-slate-800">{shortDate(rec.date)}</p>
-                  <p className="font-mono text-xs text-slate-600">
-                    {rec.actualIn || '--:--'} → {rec.actualOut || '--:--'}
-                  </p>
-                </div>
-                <StatusBadge status={rec.remark} />
-              </li>
-            ))}
+            {recent.map((rec) => {
+              const absent = isAbsentRecord(rec);
+              const noClockIn = isNoClockInRecord(rec);
+              const noClockOut = isNoClockOutRecord(rec);
+              const earlyOut = isEarlyOutRecord(rec);
+              const inLabel = rec.actualIn || (absent || noClockIn ? 'No Clock In' : '--:--');
+              const outLabel = rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
+
+              return (
+                <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
+                  <div>
+                    <p className="text-sm font-semibold text-slate-800">{shortDate(rec.date)}</p>
+                    <p className={`font-mono text-xs ${absent ? 'text-red-600' : 'text-slate-600'}`}>
+                      {inLabel} → {outLabel}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <StatusBadge status={rec.remark} />
+                    {noClockIn && rec.remark !== 'No Clock In' && (
+                      <StatusBadge status="No Clock In" />
+                    )}
+                    {noClockOut && rec.remark !== 'No Clock Out' && (
+                      <StatusBadge status="No Clock Out" />
+                    )}
+                    {earlyOut && rec.remark !== 'Early Out' && (
+                      <StatusBadge status="Early Out" />
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
