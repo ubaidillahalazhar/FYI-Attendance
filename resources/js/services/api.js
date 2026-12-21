@@ -67,11 +67,20 @@ export const employeeApi = {
 export const overtimeApi = {
   list: () => request('/overtime-requests'),
   mine: () => request('/me/overtime-requests'),
-  updateStatus: (id, status) =>
-    request(`/overtime-requests/${id}/status`, {
+  updateStatus: (id, payload) => {
+    const body =
+      typeof payload === 'string'
+        ? { status: payload, admin_note: null }
+        : {
+            status: payload?.status,
+            admin_note: payload?.admin_note ? payload.admin_note : null,
+          };
+
+    return request(`/overtime-requests/${id}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status }),
-    }),
+      body: JSON.stringify(body),
+    });
+  },
 };
 
 export const leaveApi = {

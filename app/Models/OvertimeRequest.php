@@ -15,14 +15,23 @@ class OvertimeRequest extends Model
         'duration_minutes',
         'reason',
         'status',
+        'admin_note',
+        'reviewed_by',
+        'reviewed_at',
     ];
 
     protected $casts = [
         'overtime_date' => 'date:Y-m-d',
+        'reviewed_at' => 'datetime',
     ];
 
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by');
     }
 }

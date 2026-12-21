@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   MapPin,
   LogIn,
@@ -8,6 +8,7 @@ import {
   CalendarOff,
   AlertTriangle,
   RefreshCw,
+  RotateCcw,
   Briefcase,
   Lock,
   Loader2,
@@ -26,32 +27,44 @@ import { leaveApi, USE_MOCK } from '../../services/api';
 const pad = (n) => String(n).padStart(2, '0');
 const greeting = (h) => (h < 11 ? 'Selamat pagi' : h < 15 ? 'Selamat siang' : h < 18 ? 'Selamat sore' : 'Selamat malam');
 const fmtDuration = (min) => (min > 0 ? `${Math.floor(min / 60)}j ${pad(min % 60)}m` : '—');
-const shortDate = (iso) =>
-  new Date(`${String(iso).slice(0, 10)}T00:00`).toLocaleDateString('id-ID', {
+const hhmm = (t) => (t ? String(t).slice(0, 5) : '-');
+const formatOtHours = (minutes) => `${(Number(minutes ? minutes : 0) / 60).toFixed(2)} jam`;
+const shortDate = (iso) => {
+  const clean = String(iso ? iso : '').slice(0, 10);
+  if (!clean) return '-';
+  return new Date(`${clean}T00:00`).toLocaleDateString('id-ID', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
   });
+};
 
 const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 const isLeaveRecord = (r) => Boolean(r) && LEAVE_STATUSES.has(r.remark);
 const isAbsentRecord = (r) => r?.remark === 'Absent';
 const isNoClockInRecord = (r) =>
-  Boolean(r) && !isLeaveRecord(r) && !isAbsentRecord(r) && Boolean(r.isNoClockIn || r.remark === 'No Clock In');
+  Boolean(r) &&
+  !isLeaveRecord(r) &&
+  !isAbsentRecord(r) &&
+  Boolean(r.isNoClockIn ? true : r.remark === 'No Clock In');
 const isNoClockOutRecord = (r) =>
-  Boolean(r) && !isLeaveRecord(r) && !isAbsentRecord(r) && Boolean(r.isNoClockOut || r.remark === 'No Clock Out');
+  Boolean(r) &&
+  !isLeaveRecord(r) &&
+  !isAbsentRecord(r) &&
+  Boolean(r.isNoClockOut ? true : r.remark === 'No Clock Out');
 const isEarlyOutRecord = (r) =>
   Boolean(r) &&
   !isLeaveRecord(r) &&
   !isAbsentRecord(r) &&
   !isNoClockOutRecord(r) &&
-  Boolean(r.isEarlyOut || r.remark === 'Early Out');
+  Boolean(r.isEarlyOut ? true : r.remark === 'Early Out');
 
 export default function EmployeeView({
   employee,
   employeeRecords,
   todayRecord,
   leaveRequests = [],
+  overtimeRequests = [],
   onClockIn,
   onClockOut,
   onSubmitOvertime,
@@ -68,6 +81,7 @@ export default function EmployeeView({
 
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [showOvertimeModal, setShowOvertimeModal] = useState(false);
+  const [resubmitOvertime, setResubmitOvertime] = useState(null);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
 
   useEffect(() => {
@@ -110,7 +124,8 @@ export default function EmployeeView({
   };
 
   const openMyAttachment = async (leave) => {
-    if (USE_MOCK || !leave.attachment_path) return;
+    if (USE_MOCK) return;
+    if (!leave.attachment_path) return;
     setOpeningFileId(leave.id);
     try {
       const { blob } = await leaveApi.fetchAttachmentBlob(leave.id);
@@ -124,6 +139,45 @@ export default function EmployeeView({
     }
   };
 
+  const openNewOvertimeModal = () => {
+    setResubmitOvertime(null);
+    setShowOvertimeModal(true);
+  };
+
+  const openResubmitOvertimeModal = (req) => {
+    setResubmitOvertime(req);
+    setShowOvertimeModal(true);
+  };
+
+  const closeOvertimeModal = () => {
+    setShowOvertimeModal(false);
+    setResubmitOvertime(null);
+  };
+
+  const activeOvertimeDates = useMemo(() => {
+    const dates = new Set();
+    overtimeRequests.forEach((r) => {
+      if (r.status === 'Rejected') return;
+      const dateKey = String(r.overtime_date ? r.overtime_date : '').slice(0, 10);
+      if (dateKey) dates.add(dateKey);
+    });
+    return dates;
+  }, [overtimeRequests]);
+
+  const latestRejectedIdByDate = useMemo(() => {
+    const map = new Map();
+    overtimeRequests.forEach((r) => {
+      if (r.status !== 'Rejected') return;
+      const dateKey = String(r.overtime_date ? r.overtime_date : '').slice(0, 10);
+      if (!dateKey) return;
+      const current = map.get(dateKey);
+      if (current === undefined ? true : r.id > current) {
+        map.set(dateKey, r.id);
+      }
+    });
+    return map;
+  }, [overtimeRequests]);
+
   const todayLeave = isLeaveRecord(todayRecord);
   const todayAbsent = isAbsentRecord(todayRecord);
   const todayNoClockIn = isNoClockInRecord(todayRecord);
@@ -132,7 +186,7 @@ export default function EmployeeView({
   const hasClockedIn = Boolean(todayRecord?.actualIn);
   const hasClockedOut = Boolean(todayRecord?.actualOut);
   const done = hasClockedIn && hasClockedOut;
-  const locked = !isInsideGeofence || gpsLoading;
+  const locked = !isInsideGeofence ? true : gpsLoading;
 
   // Live worked time while on shift; stop ticking if finalized as No Clock Out or on approved leave.
   const inMin = hasClockedIn ? timeToMinutes(todayRecord.actualIn) : null;
@@ -146,6 +200,7 @@ export default function EmployeeView({
   const firstName = employee.name.split(' ')[0];
   const recent = employeeRecords.slice(0, 3);
   const recentLeaves = leaveRequests.slice(0, 5);
+  const recentOvertimes = overtimeRequests.slice(0, 5);
   const canOvertime = employee.employmentType !== 'Magang';
 
   // Location card state
@@ -163,8 +218,22 @@ export default function EmployeeView({
     : { label: 'Clock Out', icon: LogOut, onClick: () => clockWithLocation(onClockOut), cls: 'bg-brand-900 hover:bg-brand-800 shadow-brand-900/25' };
   const ActionIcon = action.icon;
 
-  const todayInText = todayRecord?.actualIn || (todayAbsent || todayNoClockIn ? 'No Clock In' : todayLeave ? '-' : '--:--');
-  const todayOutText = todayRecord?.actualOut || (todayAbsent || todayNoClockOut ? 'No Clock Out' : todayLeave ? '-' : '--:--');
+  const todayMissingIn = todayAbsent ? true : todayNoClockIn;
+  const todayMissingOut = todayAbsent ? true : todayNoClockOut;
+  const todayInText = todayRecord?.actualIn
+    ? todayRecord.actualIn
+    : todayMissingIn
+      ? 'No Clock In'
+      : todayLeave
+        ? '-'
+        : '--:--';
+  const todayOutText = todayRecord?.actualOut
+    ? todayRecord.actualOut
+    : todayMissingOut
+      ? 'No Clock Out'
+      : todayLeave
+        ? '-'
+        : '--:--';
 
   return (
     <main className="mx-auto w-full max-w-md px-4 pb-10 pt-5 sm:max-w-lg">
@@ -218,7 +287,9 @@ export default function EmployeeView({
         <div className="min-w-0 flex-1">
           <p className={`text-sm font-semibold ${loc.titleCls}`}>{loc.title}</p>
           <p className="truncate text-xs text-slate-600">
-            {gpsError || `${distanceMeters ?? '—'} m dari kantor · maks ${OFFICE_COORDS.radiusMeters} m`}
+            {gpsError
+              ? gpsError
+              : `${distanceMeters !== null ? distanceMeters : '—'} m dari kantor · maks ${OFFICE_COORDS.radiusMeters} m`}
           </p>
         </div>
         {!USE_MOCK && (
@@ -265,8 +336,8 @@ export default function EmployeeView({
         {/* Progress: Masuk -> Pulang -> Durasi */}
         <ol className="mt-4 grid grid-cols-3 gap-2 text-center">
           {[
-            { label: 'Masuk', value: todayInText, on: hasClockedIn, missing: todayAbsent || todayNoClockIn },
-            { label: 'Pulang', value: todayOutText, on: hasClockedOut, missing: todayAbsent || todayNoClockOut },
+            { label: 'Masuk', value: todayInText, on: hasClockedIn, missing: todayMissingIn },
+            { label: 'Pulang', value: todayOutText, on: hasClockedOut, missing: todayMissingOut },
             {
               label: done ? 'Total kerja' : 'Durasi',
               value: todayLeave ? '-' : hasClockedIn && !todayNoClockOut ? fmtDuration(workedMin) : '',
@@ -294,7 +365,7 @@ export default function EmployeeView({
                       : 'text-lg text-slate-500'
                 }`}
               >
-                {s.value || '--:--'}
+                {s.value ? s.value : '--:--'}
               </p>
             </li>
           ))}
@@ -327,7 +398,7 @@ export default function EmployeeView({
               <button
                 type="button"
                 onClick={action.onClick}
-                disabled={locked || busy}
+                disabled={locked ? true : busy}
                 aria-busy={busy}
                 className={`flex min-h-[56px] w-full items-center justify-center gap-2.5 rounded-2xl px-4 text-base font-semibold text-white shadow-lg transition-all duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none ${action.cls}`}
               >
@@ -379,7 +450,7 @@ export default function EmployeeView({
         {canOvertime && (
           <button
             type="button"
-            onClick={() => setShowOvertimeModal(true)}
+            onClick={openNewOvertimeModal}
             className="group flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-center shadow-sm transition-colors duration-200 hover:border-accent-300 hover:bg-accent-50/50"
           >
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-50 text-accent-700 transition-colors duration-200 group-hover:bg-accent-600 group-hover:text-white">
@@ -415,8 +486,10 @@ export default function EmployeeView({
               const noClockIn = isNoClockInRecord(rec);
               const noClockOut = isNoClockOutRecord(rec);
               const earlyOut = isEarlyOutRecord(rec);
-              const inLabel = rec.actualIn || (absent || noClockIn ? 'No Clock In' : '--:--');
-              const outLabel = rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
+              const missingIn = absent ? true : noClockIn;
+              const missingOut = absent ? true : noClockOut;
+              const inLabel = rec.actualIn ? rec.actualIn : missingIn ? 'No Clock In' : '--:--';
+              const outLabel = rec.actualOut ? rec.actualOut : missingOut ? 'No Clock Out' : '--:--';
 
               return (
                 <li key={rec.id} className="flex items-start justify-between gap-3 py-3">
@@ -471,8 +544,8 @@ export default function EmployeeView({
         ) : (
           <ul className="mt-2 divide-y divide-slate-100">
             {recentLeaves.map((req) => {
-              const sDate = String(req.start_date || '').slice(0, 10);
-              const eDate = String(req.end_date || '').slice(0, 10);
+              const sDate = String(req.start_date ? req.start_date : '').slice(0, 10);
+              const eDate = String(req.end_date ? req.end_date : '').slice(0, 10);
               return (
                 <li key={req.id} className="py-3">
                   <div className="flex items-start justify-between gap-2">
@@ -524,6 +597,86 @@ export default function EmployeeView({
         )}
       </section>
 
+      {/* Riwayat pengajuan lembur (khusus non-Magang) */}
+      {canOvertime && (
+        <section className="mt-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-bold text-brand-900">Riwayat Pengajuan Lembur</h3>
+            <button
+              type="button"
+              onClick={openNewOvertimeModal}
+              className="text-xs font-semibold text-accent-700 hover:text-accent-800"
+            >
+              + Ajukan baru
+            </button>
+          </div>
+
+          {recentOvertimes.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-600">Belum ada pengajuan lembur.</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-slate-100">
+              {recentOvertimes.map((req) => {
+                const otDate = String(req.overtime_date ? req.overtime_date : '').slice(0, 10);
+                const isLatestRejected =
+                  req.status === 'Rejected' && latestRejectedIdByDate.get(otDate) === req.id;
+                const hasActiveOnSameDate = isLatestRejected && activeOvertimeDates.has(otDate);
+                const canResubmit = isLatestRejected && !hasActiveOnSameDate;
+
+                return (
+                  <li key={req.id} className="py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-800">{shortDate(otDate)}</p>
+                        <p className="mt-0.5 font-mono text-xs text-slate-600">
+                          {hhmm(req.start_time)} – {hhmm(req.end_time)} ·{' '}
+                          {formatOtHours(req.duration_minutes)}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        <StatusBadge status={req.status} />
+                        {req.status !== 'Pending' && req.reviewer?.name && (
+                          <span className="text-[11px] text-slate-500">
+                            oleh {req.reviewer.name}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <p className="mt-1.5 whitespace-pre-line break-words text-xs text-slate-700">
+                      {req.reason}
+                    </p>
+
+                    {req.status === 'Rejected' && req.admin_note && (
+                      <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-2 text-xs text-red-800">
+                        <p className="font-semibold">Alasan / Saran HR:</p>
+                        <p className="mt-0.5 whitespace-pre-line break-words">{req.admin_note}</p>
+                      </div>
+                    )}
+
+                    {canResubmit && (
+                      <button
+                        type="button"
+                        onClick={() => openResubmitOvertimeModal(req)}
+                        className="mt-2.5 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-accent-300 bg-accent-50 px-3 text-xs font-semibold text-accent-800 transition-colors duration-200 hover:bg-accent-100"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Ajukan Ulang
+                      </button>
+                    )}
+
+                    {hasActiveOnSameDate && (
+                      <p className="mt-2 text-[11px] text-slate-500">
+                        Sudah ada pengajuan aktif (Pending/Approved) untuk tanggal ini.
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
       {/* Geofence simulator: demo mode only */}
       {USE_MOCK && (
         <section className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white/60 p-3.5">
@@ -565,9 +718,10 @@ export default function EmployeeView({
 
       <OvertimeRequestModal
         isOpen={showOvertimeModal}
-        onClose={() => setShowOvertimeModal(false)}
+        onClose={closeOvertimeModal}
         onSubmit={onSubmitOvertime}
         defaultStart={employee.shiftOut}
+        initialData={resubmitOvertime}
       />
 
       <LeaveRequestModal

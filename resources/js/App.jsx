@@ -23,21 +23,42 @@ const TOAST_STYLES = {
 };
 
 // Last overtime & leave statuses this browser saw, per user: { [requestId]: 'Pending' | 'Approved' | 'Rejected' }
+const readStatusMap = (key) => {
+  const raw = localStorage.getItem(key);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
 const otStatusKey = (u) => `geoattend_ot_status_${u.id}`;
-const readOtStatus = (u) => JSON.parse(localStorage.getItem(otStatusKey(u)) || '{}');
+const readOtStatus = (u) => readStatusMap(otStatusKey(u));
 const rememberOtStatus = (u, map) => localStorage.setItem(otStatusKey(u), JSON.stringify(map));
 
 const leaveStatusKey = (u) => `geoattend_leave_status_${u.id}`;
-const readLeaveStatus = (u) => JSON.parse(localStorage.getItem(leaveStatusKey(u)) || '{}');
+const readLeaveStatus = (u) => readStatusMap(leaveStatusKey(u));
 const rememberLeaveStatus = (u, map) => localStorage.setItem(leaveStatusKey(u), JSON.stringify(map));
+
+const formatOvertimeRejectToast = (r) => {
+  const note = r.admin_note ? String(r.admin_note).trim() : '';
+  const shortNote = note.length > 140 ? `${note.slice(0, 140)}…` : note;
+  if (shortNote) {
+    return `Overtime Anda tanggal ${r.overtime_date} ditolak oleh HR. Catatan: "${shortNote}"`;
+  }
+  return `Overtime Anda tanggal ${r.overtime_date} ditolak oleh HR.`;
+};
 
 export default function App() {
   const [mode, setMode] = useState('employee'); // 'employee' | 'admin'
   const [records, setRecords] = useState(() => (USE_MOCK ? generateInitialAttendanceRecords() : []));
   const [employees, setEmployees] = useState(USE_MOCK ? EMPLOYEES : []);
   const [leaveRequests, setLeaveRequests] = useState([]);
+  const [overtimeRequests, setOvertimeRequests] = useState([]);
   const [user, setUser] = useState(null);
-  const [authReady, setAuthReady] = useState(USE_MOCK || !authApi.hasToken());
+  const [authReady, setAuthReady] = useState(USE_MOCK ? true : !authApi.hasToken());
   // Mock mode: fixed demo employee. API mode: the logged-in peserta (null for HR).
   const me = USE_MOCK ? CURRENT_EMPLOYEE : user?.employee;
   const [toasts, setToasts] = useState([]);
@@ -57,6 +78,7 @@ export default function App() {
       setRecords([]);
       setEmployees([]);
       setLeaveRequests([]);
+      setOvertimeRequests([]);
     };
     window.addEventListener('auth:logout', onLogout);
     if (authApi.hasToken()) {
@@ -71,37 +93,53 @@ export default function App() {
 
   // Load role-specific data from the API once logged in
   useEffect(() => {
-    if (USE_MOCK || !user) return;
+    if (USE_MOCK) return;
+    if (!user) return;
     const load =
       user.role === 'hr'
         ? Promise.all([attendanceApi.fetchAdminReport(), employeeApi.list(), leaveApi.list()]).then(
             ([rep, emps, leaves]) => {
-              setRecords(rep.data || []);
-              setEmployees(emps.data || []);
-              setLeaveRequests(leaves.data || []);
+              setRecords(Array.isArray(rep.data) ? rep.data : []);
+              setEmployees(Array.isArray(emps.data) ? emps.data : []);
+              setLeaveRequests(Array.isArray(leaves.data) ? leaves.data : []);
             }
           )
-        : attendanceApi.fetchMyHistory().then((res) => setRecords(res.data || []));
+        : attendanceApi
+            .fetchMyHistory()
+            .then((res) => setRecords(Array.isArray(res.data) ? res.data : []));
     load.catch((err) => showToast(err.message, 'error'));
   }, [user]);
 
-  // Peserta (non-Magang): notify when HR approves/rejects an overtime request.
+  // Peserta (non-Magang): muat riwayat lembur & notifikasi saat HR menyetujui/menolak.
   useEffect(() => {
-    if (USE_MOCK || user?.role !== 'peserta' || user.employee?.employmentType === 'Magang') return;
+    if (USE_MOCK) return;
+    if (user?.role !== 'peserta') return;
+    if (user.employee?.employmentType === 'Magang') return;
+
     const check = async () => {
       try {
-        const { data = [] } = await overtimeApi.mine();
+        const res = await overtimeApi.mine();
+        const data = Array.isArray(res.data) ? res.data : [];
         const seen = readOtStatus(user);
         // Only Pending -> decided transitions this browser saw; old decisions stay silent.
         const decided = data.filter((r) => seen[r.id] === 'Pending' && r.status !== 'Pending');
-        decided.forEach((r) =>
-          r.status === 'Approved'
-            ? showToast(`Overtime Anda tanggal ${r.overtime_date} telah disetujui oleh HR.`, 'success', 10000)
-            : showToast(`Overtime Anda tanggal ${r.overtime_date} ditolak oleh HR.`, 'error', 10000)
-        );
+        decided.forEach((r) => {
+          if (r.status === 'Approved') {
+            showToast(
+              `Overtime Anda tanggal ${r.overtime_date} telah disetujui oleh HR.`,
+              'success',
+              10000
+            );
+            return;
+          }
+          showToast(formatOvertimeRejectToast(r), 'error', 10000);
+        });
         rememberOtStatus(user, Object.fromEntries(data.map((r) => [r.id, r.status])));
-        if (decided.length) {
-          attendanceApi.fetchMyHistory().then((res) => setRecords(res.data || []));
+        setOvertimeRequests(data);
+        if (decided.length > 0) {
+          attendanceApi
+            .fetchMyHistory()
+            .then((hist) => setRecords(Array.isArray(hist.data) ? hist.data : []));
         }
       } catch {
         // ignore; the next tick retries
@@ -115,23 +153,38 @@ export default function App() {
 
   // Peserta (semua peserta aktif termasuk Magang): muat riwayat izin & notif saat HR approve/reject.
   useEffect(() => {
-    if (USE_MOCK || user?.role !== 'peserta') return;
+    if (USE_MOCK) return;
+    if (user?.role !== 'peserta') return;
+
     const check = async () => {
       try {
-        const { data = [] } = await leaveApi.mine();
+        const res = await leaveApi.mine();
+        const data = Array.isArray(res.data) ? res.data : [];
         const seen = readLeaveStatus(user);
         const decided = data.filter((r) => seen[r.id] === 'Pending' && r.status !== 'Pending');
         decided.forEach((r) => {
           const rangeLabel =
             r.start_date === r.end_date ? r.start_date : `${r.start_date} s.d. ${r.end_date}`;
-          r.status === 'Approved'
-            ? showToast(`Pengajuan ${r.leave_type} (${rangeLabel}) telah disetujui oleh HR.`, 'success', 10000)
-            : showToast(`Pengajuan ${r.leave_type} (${rangeLabel}) ditolak oleh HR.`, 'error', 10000);
+          if (r.status === 'Approved') {
+            showToast(
+              `Pengajuan ${r.leave_type} (${rangeLabel}) telah disetujui oleh HR.`,
+              'success',
+              10000
+            );
+            return;
+          }
+          showToast(
+            `Pengajuan ${r.leave_type} (${rangeLabel}) ditolak oleh HR.`,
+            'error',
+            10000
+          );
         });
         rememberLeaveStatus(user, Object.fromEntries(data.map((r) => [r.id, r.status])));
         setLeaveRequests(data);
-        if (decided.length) {
-          attendanceApi.fetchMyHistory().then((res) => setRecords(res.data || []));
+        if (decided.length > 0) {
+          attendanceApi
+            .fetchMyHistory()
+            .then((hist) => setRecords(Array.isArray(hist.data) ? hist.data : []));
         }
       } catch {
         // ignore; the next tick retries
@@ -143,23 +196,25 @@ export default function App() {
   }, [user]);
 
   const refreshAttendance = async () => {
-    if (USE_MOCK || !user) return;
+    if (USE_MOCK) return;
+    if (!user) return;
     try {
       const res =
         user.role === 'hr'
           ? await attendanceApi.fetchAdminReport()
           : await attendanceApi.fetchMyHistory();
-      setRecords(res.data || []);
+      setRecords(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       showToast(err.message, 'error');
     }
   };
 
   const refreshLeaveRequests = async () => {
-    if (USE_MOCK || !user) return;
+    if (USE_MOCK) return;
+    if (!user) return;
     try {
       const res = user.role === 'hr' ? await leaveApi.list() : await leaveApi.mine();
-      setLeaveRequests(res.data || []);
+      setLeaveRequests(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -171,6 +226,7 @@ export default function App() {
     setRecords([]);
     setEmployees([]);
     setLeaveRequests([]);
+    setOvertimeRequests([]);
   };
 
   const todayISO = formatDateISO(new Date());
@@ -185,16 +241,28 @@ export default function App() {
 
   const currentEmployeeLeaves = useMemo(
     () =>
-      leaveRequests.filter(
-        (r) => !me?.id || r.employee_id === me.id || r.employee?.id === me.id
-      ),
+      leaveRequests.filter((r) => {
+        if (!me?.id) return true;
+        if (r.employee_id === me.id) return true;
+        return r.employee?.id === me.id;
+      }),
     [leaveRequests, me]
   );
 
-  const todayRecord = useMemo(
-    () => currentEmployeeRecords.find((r) => r.date === todayISO) || null,
-    [currentEmployeeRecords, todayISO]
+  const currentEmployeeOvertimes = useMemo(
+    () =>
+      overtimeRequests.filter((r) => {
+        if (!me?.id) return true;
+        if (r.employee_id === me.id) return true;
+        return r.employee?.id === me.id;
+      }),
+    [overtimeRequests, me]
   );
+
+  const todayRecord = useMemo(() => {
+    const found = currentEmployeeRecords.find((r) => r.date === todayISO);
+    return found ? found : null;
+  }, [currentEmployeeRecords, todayISO]);
 
   const handleClockIn = async ({ latitude, longitude }) => {
     const nowTime = formatTimeHHMM(new Date());
@@ -207,7 +275,10 @@ export default function App() {
         });
         if (res.data) {
           setRecords((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
-          showToast(`Clock In recorded at ${res.data.actualIn} (Validated by Laravel API)`, 'success');
+          showToast(
+            `Clock In recorded at ${res.data.actualIn} (Validated by Laravel API)`,
+            'success'
+          );
           return;
         }
       } catch (err) {
@@ -266,7 +337,10 @@ export default function App() {
         });
         if (res.data) {
           setRecords((prev) => prev.map((r) => (r.id === res.data.id ? res.data : r)));
-          showToast(`Clock Out recorded at ${res.data.actualOut} (Validated by Laravel API)`, 'success');
+          showToast(
+            `Clock Out recorded at ${res.data.actualOut} (Validated by Laravel API)`,
+            'success'
+          );
           return;
         }
       } catch (err) {
@@ -308,14 +382,40 @@ export default function App() {
           ...payload,
         });
         // Pending until HR approves, so the attendance record stays unchanged for now.
-        // Remember it as Pending so the approval is notified even if it lands before the next poll.
-        rememberOtStatus(user, { ...readOtStatus(user), [res.data.id]: 'Pending' });
-        showToast('Permintaan overtime Anda telah dikirim. Menunggu persetujuan HR.', 'info', 7000);
+        // Remember it as Pending so the approval/rejection is notified even if it lands before the next poll.
+        if (res.data) {
+          rememberOtStatus(user, { ...readOtStatus(user), [res.data.id]: 'Pending' });
+          setOvertimeRequests((prev) => [
+            res.data,
+            ...prev.filter((r) => r.id !== res.data.id),
+          ]);
+        }
+        showToast(
+          'Permintaan overtime Anda telah dikirim. Menunggu persetujuan HR.',
+          'info',
+          7000
+        );
+        return { ok: true, data: res.data };
       } catch (err) {
         showToast(err.message, 'error');
+        return { ok: false, error: err.message };
       }
-      return;
     }
+
+    const newOvertime = {
+      id: Date.now(),
+      employee_id: me.id,
+      overtime_date: payload.overtimeDate,
+      start_time: `${payload.startTime}:00`,
+      end_time: `${payload.endTime}:00`,
+      duration_minutes: payload.overtimeMinutes,
+      reason: payload.reason,
+      status: 'Pending',
+      admin_note: null,
+      created_at: new Date().toISOString(),
+    };
+
+    setOvertimeRequests((prev) => [newOvertime, ...prev]);
 
     setRecords((prev) => {
       const existing = prev.find(
@@ -339,7 +439,7 @@ export default function App() {
       }
 
       const newOtRecord = {
-        id: Date.now(),
+        id: Date.now() + 1,
         employeeId: me.id,
         employeeNo: me.employeeNo,
         employeeName: me.name,
@@ -366,6 +466,7 @@ export default function App() {
     });
 
     showToast('Permintaan overtime Anda telah dikirim. Menunggu persetujuan HR.', 'info', 7000);
+    return { ok: true, data: newOvertime };
   };
 
   const handleSubmitLeave = async (payload) => {
@@ -401,6 +502,7 @@ export default function App() {
       if (day !== 0 && day !== 6) totalDays += 1;
     }
 
+    const employmentType = me.employmentType ? me.employmentType : 'Outsourcing';
     const newLeave = {
       id: Date.now(),
       employee_id: me.id,
@@ -408,14 +510,14 @@ export default function App() {
         id: me.id,
         name: me.name,
         employee_no: me.employeeNo,
-        employment_type: me.employmentType || 'Outsourcing',
+        employment_type: employmentType,
       },
       leave_type: payload.leaveType,
       start_date: payload.startDate,
       end_date: payload.endDate,
       total_days: totalDays,
       reason: payload.reason,
-      attachment_name: payload.attachment?.name || null,
+      attachment_name: payload.attachment?.name ? payload.attachment.name : null,
       attachment_url: null,
       status: 'Pending',
       admin_note: null,
@@ -428,17 +530,19 @@ export default function App() {
   };
 
   const handleUpdateLeaveStatus = async (leaveId, { status, adminNote }) => {
+    const safeNote = adminNote ? adminNote : null;
     if (!USE_MOCK) {
       try {
         const res = await leaveApi.updateStatus(leaveId, {
           status,
-          admin_note: adminNote || null,
+          admin_note: safeNote,
         });
         if (res.data) {
           setLeaveRequests((prev) => prev.map((r) => (r.id === res.data.id ? res.data : r)));
         }
         await refreshAttendance();
-        showToast(res.message || `Pengajuan izin ditandai sebagai ${status}.`, 'success', 6000);
+        const msg = res.message ? res.message : `Pengajuan izin ditandai sebagai ${status}.`;
+        showToast(msg, 'success', 6000);
         return { ok: true, data: res.data };
       } catch (err) {
         showToast(err.message, 'error');
@@ -449,7 +553,7 @@ export default function App() {
     setLeaveRequests((prev) =>
       prev.map((r) =>
         r.id === leaveId
-          ? { ...r, status, admin_note: adminNote || null, reviewed_at: new Date().toISOString() }
+          ? { ...r, status, admin_note: safeNote, reviewed_at: new Date().toISOString() }
           : r
       )
     );
@@ -469,7 +573,8 @@ export default function App() {
       {/* Notifications (top of screen, both views) */}
       <div className="pointer-events-none fixed inset-x-0 top-4 z-[60] flex flex-col items-center gap-2 px-4">
         {toasts.map((t) => {
-          const [style, Icon] = TOAST_STYLES[t.tone] || TOAST_STYLES.info;
+          const entry = TOAST_STYLES[t.tone] ? TOAST_STYLES[t.tone] : TOAST_STYLES.info;
+          const [style, Icon] = entry;
           return (
             <div
               key={t.id}
@@ -497,6 +602,7 @@ export default function App() {
           employeeRecords={currentEmployeeRecords}
           todayRecord={todayRecord}
           leaveRequests={currentEmployeeLeaves}
+          overtimeRequests={currentEmployeeOvertimes}
           onClockIn={handleClockIn}
           onClockOut={handleClockOut}
           onSubmitOvertime={handleSubmitOvertime}
