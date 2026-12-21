@@ -13,8 +13,17 @@ import {
   formatDateISO,
   formatTimeHHMM,
 } from './utils/timeUtils';
+import { DEFAULT_GEOFENCE_ZONES } from './utils/geofenceUtils';
 import LoginPage from './components/common/LoginPage';
-import { attendanceApi, authApi, employeeApi, leaveApi, overtimeApi, USE_MOCK } from './services/api';
+import {
+  attendanceApi,
+  authApi,
+  employeeApi,
+  geofenceApi,
+  leaveApi,
+  overtimeApi,
+  USE_MOCK,
+} from './services/api';
 
 const TOAST_STYLES = {
   info: ['border-accent-200 bg-accent-50 text-accent-800', Bell],
@@ -57,6 +66,9 @@ export default function App() {
   const [employees, setEmployees] = useState(USE_MOCK ? EMPLOYEES : []);
   const [leaveRequests, setLeaveRequests] = useState([]);
   const [overtimeRequests, setOvertimeRequests] = useState([]);
+  const [geofenceZones, setGeofenceZones] = useState(() =>
+    USE_MOCK ? DEFAULT_GEOFENCE_ZONES : null
+  );
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(USE_MOCK ? true : !authApi.hasToken());
   // Mock mode: fixed demo employee. API mode: the logged-in peserta (null for HR).
@@ -79,6 +91,7 @@ export default function App() {
       setEmployees([]);
       setLeaveRequests([]);
       setOvertimeRequests([]);
+      setGeofenceZones(null);
     };
     window.addEventListener('auth:logout', onLogout);
     if (authApi.hasToken()) {
@@ -108,6 +121,12 @@ export default function App() {
             .fetchMyHistory()
             .then((res) => setRecords(Array.isArray(res.data) ? res.data : []));
     load.catch((err) => showToast(err.message, 'error'));
+
+    // Muat daftar zona geofence dari database (tidak memblokir data absensi jika gagal sementara)
+    const loadZones = user.role === 'hr' ? geofenceApi.list() : geofenceApi.mine();
+    loadZones
+      .then((res) => setGeofenceZones(Array.isArray(res.data) ? res.data : []))
+      .catch((err) => showToast(err.message, 'error'));
   }, [user]);
 
   // Peserta (non-Magang): muat riwayat lembur & notifikasi saat HR menyetujui/menolak.
@@ -220,6 +239,17 @@ export default function App() {
     }
   };
 
+  const refreshGeofenceZones = async () => {
+    if (USE_MOCK) return;
+    if (!user) return;
+    try {
+      const res = user.role === 'hr' ? await geofenceApi.list() : await geofenceApi.mine();
+      setGeofenceZones(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
   const handleLogout = async () => {
     await authApi.logout().catch(() => {});
     setUser(null);
@@ -227,9 +257,20 @@ export default function App() {
     setEmployees([]);
     setLeaveRequests([]);
     setOvertimeRequests([]);
+    setGeofenceZones(USE_MOCK ? DEFAULT_GEOFENCE_ZONES : null);
   };
 
   const todayISO = formatDateISO(new Date());
+
+  const employeeGeofenceZones = useMemo(() => {
+    if (!USE_MOCK) return geofenceZones;
+    const isDriver =
+      String(me?.employmentType ? me.employmentType : '')
+        .trim()
+        .toLowerCase() === 'driver';
+    const targetGroup = isDriver ? 'driver' : 'office';
+    return DEFAULT_GEOFENCE_ZONES.filter((z) => z.is_active && z.zone_group === targetGroup);
+  }, [geofenceZones, me?.employmentType]);
 
   const currentEmployeeRecords = useMemo(
     () =>
@@ -275,8 +316,9 @@ export default function App() {
         });
         if (res.data) {
           setRecords((prev) => [res.data, ...prev.filter((r) => r.id !== res.data.id)]);
+          const zoneLabel = res.geofence?.zone_name ? ` (${res.geofence.zone_name})` : '';
           showToast(
-            `Clock In recorded at ${res.data.actualIn} (Validated by Laravel API)`,
+            `Clock In recorded at ${res.data.actualIn}${zoneLabel} (Validated by Laravel API)`,
             'success'
           );
           return;
@@ -337,8 +379,9 @@ export default function App() {
         });
         if (res.data) {
           setRecords((prev) => prev.map((r) => (r.id === res.data.id ? res.data : r)));
+          const zoneLabel = res.geofence?.zone_name ? ` (${res.geofence.zone_name})` : '';
           showToast(
-            `Clock Out recorded at ${res.data.actualOut} (Validated by Laravel API)`,
+            `Clock Out recorded at ${res.data.actualOut}${zoneLabel} (Validated by Laravel API)`,
             'success'
           );
           return;
@@ -603,6 +646,7 @@ export default function App() {
           todayRecord={todayRecord}
           leaveRequests={currentEmployeeLeaves}
           overtimeRequests={currentEmployeeOvertimes}
+          geofenceZones={employeeGeofenceZones}
           onClockIn={handleClockIn}
           onClockOut={handleClockOut}
           onSubmitOvertime={handleSubmitOvertime}
@@ -613,9 +657,11 @@ export default function App() {
           employees={employees}
           records={records}
           leaveRequests={leaveRequests}
+          geofenceZones={geofenceZones}
           onUpdateLeaveStatus={handleUpdateLeaveStatus}
           onRefreshLeaveRequests={refreshLeaveRequests}
           onRefreshRecords={refreshAttendance}
+          onRefreshGeofenceZones={refreshGeofenceZones}
           onShowToast={showToast}
         />
       )}

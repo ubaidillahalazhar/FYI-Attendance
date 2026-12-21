@@ -9,21 +9,19 @@ import {
   CalendarOff,
   Clock4,
   RotateCcw,
-  MapPin,
-  ExternalLink,
 } from 'lucide-react';
 import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import OvertimeApprovals from './OvertimeApprovals';
 import LeaveApprovals from './LeaveApprovals';
+import GeofenceZonePage from './GeofenceZonePage';
 import AccountSettings from './AccountSettings';
 import StatusBadge from '../common/StatusBadge';
 import PageHeader from '../common/PageHeader';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
-import { OFFICE_COORDS } from '../../utils/geofenceUtils';
 
-const TYPES = ['Outsourcing', 'Magang'];
+const TYPES = ['Outsourcing', 'Magang', 'Driver'];
 const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 
 // Deep link: #employees, #overtime, #leaves, ... so refresh and Back keep the section.
@@ -96,9 +94,11 @@ export default function AdminView({
   employees,
   records,
   leaveRequests = [],
+  geofenceZones = null,
   onUpdateLeaveStatus,
   onRefreshLeaveRequests,
   onRefreshRecords,
+  onRefreshGeofenceZones,
   onShowToast,
 }) {
   const [page, setPage] = useState(pageFromHash);
@@ -219,6 +219,7 @@ export default function AdminView({
         totalEmployees={employees.length}
         totalRecords={records.length}
         pendingLeaves={pendingLeavesCount}
+        geofenceZones={geofenceZones}
       />
 
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
@@ -360,7 +361,7 @@ export default function AdminView({
           <>
             <PageHeader
               title="Peserta Directory"
-              description={`${employees.length} peserta · ${typeCount('Outsourcing')} Outsourcing · ${typeCount('Magang')} Magang`}
+              description={`${employees.length} peserta · ${typeCount('Outsourcing')} Outsourcing · ${typeCount('Magang')} Magang · ${typeCount('Driver')} Driver`}
             />
             <div
               role="search"
@@ -439,7 +440,12 @@ export default function AdminView({
           </>
         )}
 
-        {page === 'overtime' && <OvertimeApprovals />}
+        {page === 'overtime' && (
+          <OvertimeApprovals
+            onRefreshRecords={onRefreshRecords}
+            onShowToast={onShowToast}
+          />
+        )}
 
         {page === 'leaves' && (
           <LeaveApprovals
@@ -452,41 +458,11 @@ export default function AdminView({
         )}
 
         {page === 'geofence' && (
-          <>
-            <PageHeader
-              title="Geofence Zone"
-              description="Clock in/out is only accepted inside this radius."
-            />
-            {/* ponytail: one office, read-only from .env (OFFICE_*); add a zones table + CRUD when multi-location is needed */}
-            <div className="max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="mb-4 flex items-center gap-2.5 font-semibold text-brand-900">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-50">
-                  <MapPin className="h-5 w-5 text-accent-600" aria-hidden="true" />
-                </span>
-                {OFFICE_COORDS.name}
-              </div>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
-                <dt className="text-slate-600">Latitude</dt>
-                <dd className="font-mono text-slate-900">{OFFICE_COORDS.lat}</dd>
-                <dt className="text-slate-600">Longitude</dt>
-                <dd className="font-mono text-slate-900">{OFFICE_COORDS.lng}</dd>
-                <dt className="text-slate-600">Radius</dt>
-                <dd className="font-mono text-slate-900">{OFFICE_COORDS.radiusMeters} m</dd>
-              </dl>
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                <p className="text-xs text-slate-500">Change via OFFICE_* in .env, then rebuild.</p>
-                <a
-                  href={`https://www.google.com/maps?q=${OFFICE_COORDS.lat},${OFFICE_COORDS.lng}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-accent-700 hover:text-accent-800"
-                >
-                  Open in Google Maps
-                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                </a>
-              </div>
-            </div>
-          </>
+          <GeofenceZonePage
+            zones={geofenceZones}
+            onRefresh={onRefreshGeofenceZones}
+            onShowToast={onShowToast}
+          />
         )}
 
         {page === 'accounts' && <AccountSettings employees={employees} />}

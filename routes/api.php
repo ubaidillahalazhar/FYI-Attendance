@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AccountController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
+use App\Http\Controllers\Api\GeofenceZoneController;
 use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\OvertimeController;
 use Illuminate\Support\Facades\Route;
@@ -15,6 +16,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
     Route::get('/leave-requests/{leaveRequest}/attachment', [LeaveRequestController::class, 'attachment']);
+    Route::get('/geofence-zones', [GeofenceZoneController::class, 'index']);
 });
 
 Route::middleware(['auth:sanctum', 'can:peserta'])->group(function () {
@@ -25,6 +27,7 @@ Route::middleware(['auth:sanctum', 'can:peserta'])->group(function () {
     Route::get('/me/attendance', [AttendanceController::class, 'myHistory']);
     Route::get('/me/overtime-requests', [OvertimeController::class, 'mine']);
     Route::get('/me/leave-requests', [LeaveRequestController::class, 'mine']);
+    Route::get('/me/geofence-zones', [GeofenceZoneController::class, 'mine']);
 });
 
 Route::middleware(['auth:sanctum', 'can:hr'])->group(function () {
@@ -42,4 +45,8 @@ Route::middleware(['auth:sanctum', 'can:hr'])->group(function () {
     Route::post('/accounts', [AccountController::class, 'store']);
     Route::put('/accounts/{user}', [AccountController::class, 'update']);
     Route::delete('/accounts/{user}', [AccountController::class, 'destroy']);
+
+    // Geofence Zones Management
+    Route::post('/geofence-zones', [GeofenceZoneController::class, 'store']);
+    Route::match(['put', 'patch'], '/geofence-zones/{geofenceZone}', [GeofenceZoneController::class, 'update']);
 });

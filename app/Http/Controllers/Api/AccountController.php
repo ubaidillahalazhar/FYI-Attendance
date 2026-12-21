@@ -15,6 +15,8 @@ use Illuminate\Validation\Rule;
 
 class AccountController extends Controller
 {
+    private const EMPLOYMENT_TYPES = ['Magang', 'Outsourcing', 'Driver'];
+
     public function index(): JsonResponse
     {
         $accounts = User::with('employee')
@@ -30,16 +32,27 @@ class AccountController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $isNewPeserta = $request->input('role') === 'peserta' && empty($request->input('employee_id'));
+
         $validated = $request->validate([
             'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
             'employee_name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:6'],
             'role' => ['required', Rule::in(['hr', 'peserta'])],
-            'employment_type' => ['nullable', 'string', 'max:50'],
+            'employment_type' => [
+                Rule::requiredIf($isNewPeserta),
+                'nullable',
+                Rule::in(self::EMPLOYMENT_TYPES),
+            ],
         ]);
 
-        $user = DB::transaction(function () use ($validated) {
+        // Pastikan role HR tidak pernah menyimpan tipe peserta kiriman client.
+        $employmentType = $validated['role'] === 'hr'
+            ? null
+            : ($validated['employment_type'] ?? null);
+
+        $user = DB::transaction(function () use ($validated, $employmentType) {
             if (!empty($validated['employee_id'])) {
                 $employee = Employee::find($validated['employee_id']);
 
@@ -56,11 +69,18 @@ class AccountController extends Controller
                     $employee->email = $validated['email'];
                 }
                 if (Schema::hasColumn('employees', 'employment_type')) {
-                    $employee->employment_type = $validated['employment_type']
-                        ?? ($validated['role'] === 'hr' ? 'Outsourcing' : 'Magang');
+                    // Kolom employees.employment_type NOT NULL di PostgreSQL,
+                    // sehingga akun HR baru tetap memakai nilai fallback 'Outsourcing'.
+                    $employee->employment_type = $validated['role'] === 'hr'
+                        ? 'Outsourcing'
+                        : ($employmentType ?? 'Magang');
                 }
                 if (Schema::hasColumn('employees', 'position')) {
-                    $employee->position = $validated['role'] === 'hr' ? 'HR Administrator' : 'Peserta';
+                    $employee->position = match (true) {
+                        $validated['role'] === 'hr' => 'HR Administrator',
+                        $employmentType === 'Driver' => 'Driver',
+                        default => 'Peserta',
+                    };
                 }
                 if (Schema::hasColumn('employees', 'department')) {
                     $employee->department = $validated['role'] === 'hr' ? 'HR & GA' : 'Production';
@@ -99,6 +119,7 @@ class AccountController extends Controller
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'password' => ['nullable', 'string', 'min:6'],
             'role' => ['required', Rule::in(['hr', 'peserta'])],
+            'employment_type' => ['nullable', Rule::in(self::EMPLOYMENT_TYPES)],
         ]);
 
         DB::transaction(function () use ($user, $validated) {
@@ -118,6 +139,13 @@ class AccountController extends Controller
                 $employee->name = $validated['employee_name'];
                 if (Schema::hasColumn('employees', 'email')) {
                     $employee->email = $validated['email'];
+                }
+                if (
+                    $validated['role'] === 'peserta'
+                    && !empty($validated['employment_type'])
+                    && Schema::hasColumn('employees', 'employment_type')
+                ) {
+                    $employee->employment_type = $validated['employment_type'];
                 }
                 $employee->save();
             }
@@ -196,6 +224,7 @@ class AccountController extends Controller
             'email' => $user->email,
             'password' => $decryptedPassword,
             'role' => $user->role,
+            'employmentType' => $user->employee?->employment_type,
         ];
     }
 }

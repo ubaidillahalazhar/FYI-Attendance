@@ -16,6 +16,8 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
+        $this->call(GeofenceZoneSeeder::class);
+
         $regular = Shift::firstOrCreate(
             ['name' => 'Regular Office'],
             ['shift_in' => '08:00:00', 'shift_out' => '17:00:00', 'schedule_minutes' => 540]
@@ -65,6 +67,8 @@ class DatabaseSeeder extends Seeder
         }
 
         $calculator = new AttendanceCalculatorService();
+        $officeLat = config('geofence.office_lat');
+        $officeLng = config('geofence.office_lng');
         $otReasons = [
             'Production hotfix deployment',
             'Monthly payroll reconciliation',
@@ -125,10 +129,10 @@ class DatabaseSeeder extends Seeder
                         'shift_id' => $employee->shift_id,
                         'actual_in' => $actualIn,
                         'actual_out' => $actualOut,
-                        'clock_in_lat' => config('geofence.office_lat'),
-                        'clock_in_lng' => config('geofence.office_lng'),
-                        'clock_out_lat' => config('geofence.office_lat'),
-                        'clock_out_lng' => config('geofence.office_lng'),
+                        'clock_in_lat' => $officeLat,
+                        'clock_in_lng' => $officeLng,
+                        'clock_out_lat' => $officeLat,
+                        'clock_out_lng' => $officeLng,
                         'distance_in_meters' => 25,
                         'overtime_reason' => $otReason,
                         'overtime_start' => $hasOt ? $employee->shift->shift_out : null,

@@ -16,6 +16,8 @@ import {
 import PageHeader from '../common/PageHeader';
 import { accountApi, USE_MOCK } from '../../services/api';
 
+const EMPLOYMENT_TYPES = ['Magang', 'Outsourcing', 'Driver'];
+
 const MOCK_ACCOUNTS = [
   {
     id: 1,
@@ -25,6 +27,7 @@ const MOCK_ACCOUNTS = [
     email: 'admin.hr@yahata.co.id',
     password: 'AdminYahata#2026',
     role: 'hr',
+    employmentType: null,
   },
   {
     id: 2,
@@ -34,6 +37,7 @@ const MOCK_ACCOUNTS = [
     email: 'budi.santoso@yahata.co.id',
     password: 'BudiPKL#001',
     role: 'peserta',
+    employmentType: 'Magang',
   },
   {
     id: 3,
@@ -43,6 +47,7 @@ const MOCK_ACCOUNTS = [
     email: 'siti.rahmawati@yahata.co.id',
     password: 'SitiPKL#002',
     role: 'peserta',
+    employmentType: 'Outsourcing',
   },
 ];
 
@@ -102,6 +107,10 @@ export default function AccountSettings({ employees = [] }) {
   const [showModalPassword, setShowModalPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  const isHrRole = formData.role === 'hr';
+  const showEmploymentTypeField = !editingAccount && !formData.employeeId;
+  const needsEmploymentType = showEmploymentTypeField && !isHrRole;
 
   const autoEmployeeNo = useMemo(
     () => serverNextEmployeeNo || computeNextEmployeeNo(employees, accounts),
@@ -177,11 +186,19 @@ export default function AccountSettings({ employees = [] }) {
       email: account.email || '',
       password: account.password || '',
       role: account.role || 'peserta',
-      employmentType: 'Magang',
+      employmentType: account.role === 'hr' ? '' : account.employmentType || '',
     });
     setFormError('');
     setShowModalPassword(false);
     setIsModalOpen(true);
+  };
+
+  const handleRoleChange = (nextRole) => {
+    setFormData((prev) => ({
+      ...prev,
+      role: nextRole,
+      employmentType: nextRole === 'hr' ? '' : (prev.employmentType || 'Magang'),
+    }));
   };
 
   const handleSelectEmployee = (selectedId) => {
@@ -190,6 +207,7 @@ export default function AccountSettings({ employees = [] }) {
         ...prev,
         employeeId: '',
         employeeNo: editingAccount ? editingAccount.employeeNo || '-' : autoEmployeeNo,
+        employmentType: prev.role === 'hr' ? '' : (prev.employmentType || 'Magang'),
       }));
       return;
     }
@@ -202,6 +220,7 @@ export default function AccountSettings({ employees = [] }) {
         employeeName: emp.name || prev.employeeName,
         email: emp.email || prev.email,
         role: 'peserta',
+        employmentType: emp.employmentType || 'Magang',
       }));
     }
   };
@@ -216,6 +235,10 @@ export default function AccountSettings({ employees = [] }) {
       setFormError('Password wajib diisi untuk akun baru.');
       return;
     }
+    if (needsEmploymentType && !EMPLOYMENT_TYPES.includes(formData.employmentType)) {
+      setFormError('Tipe Peserta wajib dipilih (Magang, Outsourcing, atau Driver).');
+      return;
+    }
 
     const payload = {
       employeeId: formData.employeeId ? Number(formData.employeeId) : null,
@@ -224,7 +247,7 @@ export default function AccountSettings({ employees = [] }) {
       email: formData.email.trim(),
       password: formData.password.trim(),
       role: formData.role,
-      employmentType: formData.employmentType,
+      employmentType: needsEmploymentType ? formData.employmentType : null,
     };
 
     if (USE_MOCK) {
@@ -235,6 +258,7 @@ export default function AccountSettings({ employees = [] }) {
               ? {
                   ...acc,
                   ...payload,
+                  employmentType: payload.role === 'hr' ? null : acc.employmentType,
                   password: payload.password || acc.password,
                 }
               : acc
@@ -408,6 +432,11 @@ export default function AccountSettings({ employees = [] }) {
                       {account.employeeNo && (
                         <span className="block font-mono text-xs text-slate-500">
                           {account.employeeNo}
+                          {account.role === 'peserta' && account.employmentType && (
+                            <span className="font-sans text-slate-400">
+                              {' '}· {account.employmentType}
+                            </span>
+                          )}
                         </span>
                       )}
                     </td>
@@ -635,12 +664,18 @@ export default function AccountSettings({ employees = [] }) {
                 </div>
               </div>
 
-              <div className={!editingAccount && !formData.employeeId ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
+              <div className={showEmploymentTypeField ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''}>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Role</label>
+                  <label
+                    htmlFor="account-role"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    Role
+                  </label>
                   <select
+                    id="account-role"
                     value={formData.role}
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value })}
+                    onChange={(e) => handleRoleChange(e.target.value)}
                     className={inputCls}
                   >
                     <option value="peserta">Peserta</option>
@@ -648,19 +683,39 @@ export default function AccountSettings({ employees = [] }) {
                   </select>
                 </div>
 
-                {!editingAccount && !formData.employeeId && (
+                {showEmploymentTypeField && (
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                      Tipe Peserta
+                    <label
+                      htmlFor="account-employment-type"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700"
+                    >
+                      Tipe Peserta {!isHrRole && <span className="text-red-500">*</span>}
                     </label>
                     <select
-                      value={formData.employmentType}
-                      onChange={(e) => setFormData({ ...formData, employmentType: e.target.value })}
-                      className={inputCls}
+                      id="account-employment-type"
+                      value={isHrRole ? '' : formData.employmentType}
+                      onChange={(e) =>
+                        setFormData((prev) => ({ ...prev, employmentType: e.target.value }))
+                      }
+                      disabled={isHrRole}
+                      required={!isHrRole}
+                      className={`${inputCls} disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:border-slate-300`}
                     >
-                      <option value="Magang">Magang</option>
-                      <option value="Outsourcing">Outsourcing</option>
+                      {isHrRole ? (
+                        <option value="">Tidak berlaku untuk HR</option>
+                      ) : (
+                        EMPLOYMENT_TYPES.map((type) => (
+                          <option key={type} value={type}>
+                            {type}
+                          </option>
+                        ))
+                      )}
                     </select>
+                    {isHrRole && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Dinonaktifkan untuk role HR Administrator.
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

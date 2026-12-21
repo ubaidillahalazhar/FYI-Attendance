@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -42,5 +43,23 @@ class Employee extends Model
     public function leaveRequests(): HasMany
     {
         return $this->hasMany(LeaveRequest::class);
+    }
+
+    public function isDriver(): bool
+    {
+        return strcasecmp(trim((string) $this->employment_type), 'Driver') === 0;
+    }
+
+    public function geofenceGroup(): string
+    {
+        return $this->isDriver() ? 'driver' : 'office';
+    }
+
+    public function allowedGeofenceZones(): Collection
+    {
+        return GeofenceZone::active()
+            ->forGroup($this->geofenceGroup())
+            ->orderBy('id')
+            ->get();
     }
 }

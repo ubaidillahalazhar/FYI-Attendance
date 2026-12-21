@@ -32,8 +32,29 @@ export default function AdminSidebar({
   totalEmployees,
   totalRecords,
   pendingLeaves = 0,
+  geofenceZones = null,
 }) {
   const badgeCount = (id) => (id === 'leaves' ? pendingLeaves : 0);
+
+  const hasLoadedZones = Array.isArray(geofenceZones);
+  const activeZones = hasLoadedZones
+    ? geofenceZones.filter((z) => Boolean(z?.is_active))
+    : [];
+  const officeZones = activeZones.filter((z) => z.zone_group === 'office');
+  const driverZones = activeZones.filter((z) => z.zone_group === 'driver');
+  const officeRadiusText =
+    officeZones.length === 1
+      ? `${officeZones[0].radius_meters} m`
+      : officeZones.length > 1
+        ? `${officeZones.length} zona`
+        : 'Nonaktif';
+  const uniqueDriverRadii = new Set(driverZones.map((z) => Number(z.radius_meters)));
+  const driverSummaryText =
+    driverZones.length > 0
+      ? uniqueDriverRadii.size === 1
+        ? `${driverZones.length} basecamp (${driverZones[0].radius_meters} m)`
+        : `${driverZones.length} basecamp`
+      : 'Belum ada';
 
   const renderNavButton = (item) => {
     const Icon = item.icon;
@@ -137,10 +158,25 @@ export default function AdminSidebar({
         <div className="mt-auto border-t border-slate-200 p-5">
           <div className="rounded-xl bg-brand-50 p-3.5">
             <p className="text-xs font-semibold text-brand-900">Active Geofence Policy</p>
-            <p className="mt-1 text-xs text-slate-600">
-              Office Radius:{' '}
-              <span className="font-semibold text-accent-700">{OFFICE_COORDS.radiusMeters} meters</span>
-            </p>
+            {hasLoadedZones ? (
+              <div className="mt-1 space-y-0.5 text-xs text-slate-600">
+                <p>
+                  Kantor:{' '}
+                  <span className="font-semibold text-accent-700">{officeRadiusText}</span>
+                </p>
+                <p>
+                  Driver:{' '}
+                  <span className="font-semibold text-accent-700">{driverSummaryText}</span>
+                </p>
+              </div>
+            ) : (
+              <p className="mt-1 text-xs text-slate-600">
+                Office Radius:{' '}
+                <span className="font-semibold text-accent-700">
+                  {OFFICE_COORDS.radiusMeters} meters
+                </span>
+              </p>
+            )}
             <div className="mt-3 flex items-center justify-between border-t border-brand-100 pt-2.5 text-xs text-slate-600">
               <span>{totalEmployees} Peserta</span>
               <span>{totalRecords} Logs</span>

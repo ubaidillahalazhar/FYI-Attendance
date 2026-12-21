@@ -21,6 +21,7 @@ const STYLES = {
   // employment type
   Outsourcing: 'bg-sky-50 text-sky-700 ring-sky-600/20',
   Magang: 'bg-violet-50 text-violet-700 ring-violet-600/20',
+  Driver: 'bg-lime-50 text-lime-700 ring-lime-600/20',
 };
 
 export default function StatusBadge({ status }) {

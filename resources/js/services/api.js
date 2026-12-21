@@ -183,6 +183,30 @@ export const attendanceApi = {
   },
 };
 
+export const geofenceApi = {
+  list: ({ group = '', activeOnly = false } = {}) => {
+    const params = new URLSearchParams();
+    if (group) params.append('group', group);
+    if (activeOnly) params.append('active_only', '1');
+    const qs = params.toString();
+    return request(`/geofence-zones${qs ? `?${qs}` : ''}`);
+  },
+
+  mine: () => request('/me/geofence-zones'),
+
+  create: (payload) =>
+    request('/geofence-zones', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  update: (id, payload) =>
+    request(`/geofence-zones/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+};
+
 export const accountApi = {
   list: () => request('/accounts'),
 
@@ -199,7 +223,7 @@ export const accountApi = {
       }),
     }),
 
-  update: (id, { employeeId, employeeName, email, password, role }) =>
+  update: (id, { employeeId, employeeName, email, password, role, employmentType }) =>
     request(`/accounts/${id}`, {
       method: 'PUT',
       body: JSON.stringify({
@@ -208,6 +232,9 @@ export const accountApi = {
         email,
         password: password ? password : null,
         role,
+        ...(employmentType !== undefined
+          ? { employment_type: employmentType ? employmentType : null }
+          : {}),
       }),
     }),
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   MapPin,
   LogIn,
@@ -20,7 +20,7 @@ import AttendanceHistoryModal from './AttendanceHistoryModal';
 import OvertimeRequestModal from './OvertimeRequestModal';
 import LeaveRequestModal from './LeaveRequestModal';
 import StatusBadge from '../common/StatusBadge';
-import { checkRealBrowserLocation, OFFICE_COORDS } from '../../utils/geofenceUtils';
+import { OFFICE_COORDS } from '../../utils/geofenceUtils';
 import { formatDateISO, timeToMinutes } from '../../utils/timeUtils';
 import { leaveApi, USE_MOCK } from '../../services/api';
 
@@ -29,6 +29,12 @@ const greeting = (h) => (h < 11 ? 'Selamat pagi' : h < 15 ? 'Selamat siang' : h 
 const fmtDuration = (min) => (min > 0 ? `${Math.floor(min / 60)}j ${pad(min % 60)}m` : '—');
 const hhmm = (t) => (t ? String(t).slice(0, 5) : '-');
 const formatOtHours = (minutes) => `${(Number(minutes ? minutes : 0) / 60).toFixed(2)} jam`;
+const formatDistance = (meters) => {
+  if (meters === null) return '—';
+  if (meters === undefined) return '—';
+  if (meters >= 1000) return `${(meters / 1000).toFixed(2).replace('.', ',')} km`;
+  return `${meters} m`;
+};
 const shortDate = (iso) => {
   const clean = String(iso ? iso : '').slice(0, 10);
   if (!clean) return '-';
@@ -38,6 +44,152 @@ const shortDate = (iso) => {
     month: 'short',
   });
 };
+
+// Fallback sementara sebelum API mengirim daftar zona aktif dari tabel geofence_zones.
+// Validasi akhir tetap dijalankan di server (AttendanceController.php).
+const DEFAULT_DRIVER_ZONES = [
+  {
+    code: 'driver-orange-county',
+    name: 'Orange County Lippo Cikarang',
+    zone_group: 'driver',
+    latitude: -6.3303161,
+    longitude: 107.1645954,
+    radius_meters: 150,
+    is_active: true,
+  },
+  {
+    code: 'driver-crown-court',
+    name: 'Apartemen Crown Court Executive Condominium',
+    zone_group: 'driver',
+    latitude: -6.3296626,
+    longitude: 107.1347426,
+    radius_meters: 150,
+    is_active: true,
+  },
+];
+
+const normalizeZone = (z, index) => {
+  if (!z) return null;
+  const isActive =
+    z.is_active !== undefined
+      ? Boolean(z.is_active)
+      : z.isActive !== undefined
+        ? Boolean(z.isActive)
+        : true;
+  if (!isActive) return null;
+
+  const rawLat = z.latitude !== undefined ? z.latitude : z.lat;
+  const rawLng = z.longitude !== undefined ? z.longitude : z.lng;
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!Number.isFinite(lat)) return null;
+  if (!Number.isFinite(lng)) return null;
+
+  const rawRadius = z.radius_meters !== undefined ? z.radius_meters : z.radiusMeters;
+  const parsedRadius = Math.round(Number(rawRadius));
+  const radius = Number.isFinite(parsedRadius) && parsedRadius > 0 ? parsedRadius : 100;
+
+  return {
+    id: z.id !== undefined ? z.id : null,
+    code: z.code ? String(z.code) : `zone-${index}`,
+    name: z.name ? String(z.name) : 'Lokasi Absensi',
+    zone_group: z.zone_group ? String(z.zone_group) : z.zoneGroup ? String(z.zoneGroup) : 'office',
+    latitude: lat,
+    longitude: lng,
+    radius_meters: radius,
+  };
+};
+
+const haversineDistanceMeters = (lat1, lng1, lat2, lng2) => {
+  const earthRadius = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const latDelta = toRad(lat2 - lat1);
+  const lngDelta = toRad(lng2 - lng1);
+
+  const a =
+    Math.sin(latDelta / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(lngDelta / 2) ** 2;
+  const clampedA = Math.min(1, Math.max(0, a));
+  const c = 2 * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
+
+  return Math.round(earthRadius * c);
+};
+
+const evaluateGeofenceZones = (lat, lng, zones) => {
+  let nearestValid = null;
+  let nearestOverall = null;
+
+  const checked = zones.map((zone) => {
+    const distanceMeters = haversineDistanceMeters(lat, lng, zone.latitude, zone.longitude);
+    const isWithinRadius = distanceMeters <= zone.radius_meters;
+    const entry = {
+      ...zone,
+      distance_meters: distanceMeters,
+      is_within_radius: isWithinRadius,
+    };
+
+    if (nearestOverall === null) {
+      nearestOverall = entry;
+    } else if (distanceMeters < nearestOverall.distance_meters) {
+      nearestOverall = entry;
+    }
+
+    if (isWithinRadius) {
+      if (nearestValid === null) {
+        nearestValid = entry;
+      } else if (distanceMeters < nearestValid.distance_meters) {
+        nearestValid = entry;
+      }
+    }
+
+    return entry;
+  });
+
+  const selected = nearestValid !== null ? nearestValid : nearestOverall;
+
+  return {
+    isInside: nearestValid !== null,
+    selected,
+    zones: checked,
+  };
+};
+
+const getBrowserCoordinates = () =>
+  new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Browser ini tidak mendukung deteksi lokasi (GPS).'));
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        resolve({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        });
+      },
+      (err) => {
+        if (err && err.code === 1) {
+          reject(new Error('Izin lokasi ditolak. Aktifkan akses lokasi browser lalu tekan Perbarui.'));
+          return;
+        }
+        if (err && err.code === 2) {
+          reject(new Error('Sinyal lokasi tidak tersedia. Pastikan GPS aktif lalu coba lagi.'));
+          return;
+        }
+        if (err && err.code === 3) {
+          reject(new Error('Waktu pencarian lokasi habis. Silakan tekan Perbarui.'));
+          return;
+        }
+        reject(new Error('Gagal membaca lokasi perangkat.'));
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      }
+    );
+  });
 
 const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 const isLeaveRecord = (r) => Boolean(r) && LEAVE_STATUSES.has(r.remark);
@@ -65,6 +217,7 @@ export default function EmployeeView({
   todayRecord,
   leaveRequests = [],
   overtimeRequests = [],
+  geofenceZones = null,
   onClockIn,
   onClockOut,
   onSubmitOvertime,
@@ -74,6 +227,9 @@ export default function EmployeeView({
   // API mode: locked until a real GPS fix says we're inside. Mock mode: simulator decides.
   const [isInsideGeofence, setIsInsideGeofence] = useState(USE_MOCK);
   const [distanceMeters, setDistanceMeters] = useState(USE_MOCK ? 32 : null);
+  const [nearestZone, setNearestZone] = useState(null);
+  const [zoneStatuses, setZoneStatuses] = useState([]);
+  const [mockZoneCode, setMockZoneCode] = useState(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,38 +240,166 @@ export default function EmployeeView({
   const [resubmitOvertime, setResubmitOvertime] = useState(null);
   const [showLeaveModal, setShowLeaveModal] = useState(false);
 
+  const isDriver =
+    String(employee?.employmentType ? employee.employmentType : '')
+      .trim()
+      .toLowerCase() === 'driver';
+
+  const allowedZones = useMemo(() => {
+    let rawZones;
+    if (Array.isArray(geofenceZones)) {
+      rawZones = geofenceZones;
+    } else if (Array.isArray(employee?.allowedGeofenceZones)) {
+      rawZones = employee.allowedGeofenceZones;
+    } else if (Array.isArray(employee?.allowed_geofence_zones)) {
+      rawZones = employee.allowed_geofence_zones;
+    } else if (isDriver) {
+      rawZones = DEFAULT_DRIVER_ZONES;
+    } else {
+      rawZones = [
+        {
+          code: 'office-main',
+          name: 'Kantor Utama',
+          zone_group: 'office',
+          latitude: OFFICE_COORDS.lat,
+          longitude: OFFICE_COORDS.lng,
+          radius_meters: OFFICE_COORDS.radiusMeters,
+          is_active: true,
+        },
+      ];
+    }
+
+    return rawZones.map(normalizeZone).filter(Boolean);
+  }, [geofenceZones, employee?.allowedGeofenceZones, employee?.allowed_geofence_zones, isDriver]);
+
+  const hasZones = allowedZones.length > 0;
+  const showZoneList = isDriver ? hasZones : allowedZones.length > 1;
+
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
   // Returns the fix (or null on error) so clock actions can send the real coordinates.
-  const handleTestRealGps = async () => {
+  const handleTestRealGps = useCallback(async () => {
+    if (!hasZones) {
+      setIsInsideGeofence(false);
+      setDistanceMeters(null);
+      setNearestZone(null);
+      setZoneStatuses([]);
+      setGpsError('');
+      return null;
+    }
+
     setGpsLoading(true);
     setGpsError('');
     try {
-      const result = await checkRealBrowserLocation();
-      setDistanceMeters(result.distance);
-      setIsInsideGeofence(result.isInside);
-      return result;
+      const coords = await getBrowserCoordinates();
+      const evaluated = evaluateGeofenceZones(coords.lat, coords.lng, allowedZones);
+      setDistanceMeters(evaluated.selected ? evaluated.selected.distance_meters : null);
+      setNearestZone(evaluated.selected);
+      setZoneStatuses(evaluated.zones);
+      setIsInsideGeofence(evaluated.isInside);
+      return {
+        lat: coords.lat,
+        lng: coords.lng,
+        isInside: evaluated.isInside,
+        zone: evaluated.selected,
+        zones: evaluated.zones,
+      };
     } catch (err) {
-      setGpsError(err.message);
+      setIsInsideGeofence(false);
+      setDistanceMeters(null);
+      setNearestZone(null);
+      setZoneStatuses([]);
+      setGpsError(err?.message ? err.message : 'Gagal membaca lokasi perangkat.');
       return null;
     } finally {
       setGpsLoading(false);
     }
-  };
+  }, [allowedZones, hasZones]);
+
+  const applyMockInside = useCallback(
+    (zone) => {
+      if (!zone) return;
+      setMockZoneCode(zone.code);
+      setIsInsideGeofence(true);
+      setDistanceMeters(32);
+      setNearestZone({ ...zone, distance_meters: 32, is_within_radius: true });
+      setZoneStatuses(
+        allowedZones.map((z) => {
+          const dist =
+            z.code === zone.code
+              ? 32
+              : haversineDistanceMeters(zone.latitude, zone.longitude, z.latitude, z.longitude);
+          return {
+            ...z,
+            distance_meters: dist,
+            is_within_radius: dist <= z.radius_meters,
+          };
+        })
+      );
+      setGpsError('');
+    },
+    [allowedZones]
+  );
+
+  const applyMockOutside = useCallback(() => {
+    const baseZone = allowedZones[0] ? allowedZones[0] : null;
+    setMockZoneCode(null);
+    setIsInsideGeofence(false);
+    setDistanceMeters(840);
+    setNearestZone(baseZone ? { ...baseZone, distance_meters: 840, is_within_radius: false } : null);
+    setZoneStatuses(
+      allowedZones.map((z, idx) => {
+        const dist = idx === 0 ? 840 : 1840;
+        return {
+          ...z,
+          distance_meters: dist,
+          is_within_radius: false,
+        };
+      })
+    );
+    setGpsError('');
+  }, [allowedZones]);
 
   useEffect(() => {
-    if (!USE_MOCK) handleTestRealGps();
-  }, []);
+    if (!USE_MOCK) {
+      if (hasZones) {
+        handleTestRealGps();
+      } else {
+        setIsInsideGeofence(false);
+        setDistanceMeters(null);
+        setNearestZone(null);
+        setZoneStatuses([]);
+        setGpsError('');
+      }
+      return;
+    }
 
-  // Mock mode sends office coords (simulator). API mode takes a fresh GPS fix at click time;
-  // the server re-validates the radius, so a stale or spoofed UI state can't clock in.
+    if (!hasZones) {
+      setMockZoneCode(null);
+      setIsInsideGeofence(false);
+      setDistanceMeters(null);
+      setNearestZone(null);
+      setZoneStatuses([]);
+      return;
+    }
+
+    applyMockInside(allowedZones[0]);
+  }, [allowedZones, hasZones, handleTestRealGps, applyMockInside]);
+
+  // Mock mode sends selected allowed zone coords (simulator). API mode takes a fresh GPS fix
+  // at click time; the server re-validates against database geofence_zones.
   const clockWithLocation = async (action) => {
+    if (!hasZones) return;
     setBusy(true);
     try {
-      if (USE_MOCK) return await action({ latitude: OFFICE_COORDS.lat, longitude: OFFICE_COORDS.lng });
+      if (USE_MOCK) {
+        const selectedMock = allowedZones.find((z) => z.code === mockZoneCode);
+        const target = selectedMock ? selectedMock : allowedZones[0];
+        return await action({ latitude: target.latitude, longitude: target.longitude });
+      }
       const fix = await handleTestRealGps();
       if (fix) await action({ latitude: fix.lat, longitude: fix.lng });
     } finally {
@@ -186,7 +470,7 @@ export default function EmployeeView({
   const hasClockedIn = Boolean(todayRecord?.actualIn);
   const hasClockedOut = Boolean(todayRecord?.actualOut);
   const done = hasClockedIn && hasClockedOut;
-  const locked = !isInsideGeofence ? true : gpsLoading;
+  const locked = !hasZones ? true : !isInsideGeofence ? true : gpsLoading;
 
   // Live worked time while on shift; stop ticking if finalized as No Clock Out or on approved leave.
   const inMin = hasClockedIn ? timeToMinutes(todayRecord.actualIn) : null;
@@ -203,15 +487,44 @@ export default function EmployeeView({
   const recentOvertimes = overtimeRequests.slice(0, 5);
   const canOvertime = employee.employmentType !== 'Magang';
 
+  const displayedZones = zoneStatuses.length > 0 ? zoneStatuses : allowedZones;
+  const fallbackZone = nearestZone ? nearestZone : allowedZones[0] ? allowedZones[0] : null;
+  const activeRadiusText = fallbackZone ? fallbackZone.radius_meters : OFFICE_COORDS.radiusMeters;
+  const activeZoneLabel = isDriver
+    ? fallbackZone
+      ? fallbackZone.name
+      : 'basecamp'
+    : 'kantor';
+
   // Location card state
-  const loc = gpsLoading
-    ? { tone: 'border-slate-200 bg-slate-50', icon: Loader2, iconCls: 'animate-spin text-slate-500', title: 'Mencari lokasi Anda…', titleCls: 'text-slate-700' }
-    : gpsError
-      ? { tone: 'border-amber-200 bg-amber-50', icon: AlertTriangle, iconCls: 'text-amber-600', title: 'Lokasi tidak terbaca', titleCls: 'text-amber-800' }
-      : isInsideGeofence
-        ? { tone: 'border-emerald-200 bg-emerald-50', icon: MapPin, iconCls: 'text-emerald-600', title: 'Di dalam area kantor', titleCls: 'text-emerald-800' }
-        : { tone: 'border-red-200 bg-red-50', icon: AlertTriangle, iconCls: 'text-red-600', title: 'Di luar radius kantor', titleCls: 'text-red-700' };
+  const loc = !hasZones
+    ? { tone: 'border-amber-200 bg-amber-50', icon: AlertTriangle, iconCls: 'text-amber-600', title: 'Zona absensi belum tersedia', titleCls: 'text-amber-800' }
+    : gpsLoading
+      ? { tone: 'border-slate-200 bg-slate-50', icon: Loader2, iconCls: 'animate-spin text-slate-500', title: 'Mencari lokasi Anda…', titleCls: 'text-slate-700' }
+      : gpsError
+        ? { tone: 'border-amber-200 bg-amber-50', icon: AlertTriangle, iconCls: 'text-amber-600', title: 'Lokasi tidak terbaca', titleCls: 'text-amber-800' }
+        : isInsideGeofence
+          ? {
+              tone: 'border-emerald-200 bg-emerald-50',
+              icon: MapPin,
+              iconCls: 'text-emerald-600',
+              title: isDriver ? 'Di dalam area basecamp' : 'Di dalam area kantor',
+              titleCls: 'text-emerald-800',
+            }
+          : {
+              tone: 'border-red-200 bg-red-50',
+              icon: AlertTriangle,
+              iconCls: 'text-red-600',
+              title: isDriver ? 'Di luar radius basecamp' : 'Di luar radius kantor',
+              titleCls: 'text-red-700',
+            };
   const LocIcon = loc.icon;
+
+  const locSubtitle = !hasZones
+    ? `Belum ada lokasi aktif untuk tipe ${employee.employmentType}. Hubungi HR.`
+    : gpsError
+      ? gpsError
+      : `${formatDistance(distanceMeters)} dari ${activeZoneLabel} · maks ${activeRadiusText} m`;
 
   const action = !hasClockedIn
     ? { label: 'Clock In Sekarang', icon: LogIn, onClick: () => clockWithLocation(onClockIn), cls: 'bg-accent-600 hover:bg-accent-700 shadow-accent-600/25' }
@@ -279,29 +592,63 @@ export default function EmployeeView({
       {/* Location */}
       <section
         aria-live="polite"
-        className={`mt-4 flex items-center gap-3 rounded-2xl border p-3.5 transition-colors duration-200 ${loc.tone}`}
+        className={`mt-4 rounded-2xl border p-3.5 transition-colors duration-200 ${loc.tone}`}
       >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/70">
-          <LocIcon className={`h-5 w-5 ${loc.iconCls}`} aria-hidden="true" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className={`text-sm font-semibold ${loc.titleCls}`}>{loc.title}</p>
-          <p className="truncate text-xs text-slate-600">
-            {gpsError
-              ? gpsError
-              : `${distanceMeters !== null ? distanceMeters : '—'} m dari kantor · maks ${OFFICE_COORDS.radiusMeters} m`}
-          </p>
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/70">
+            <LocIcon className={`h-5 w-5 ${loc.iconCls}`} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className={`text-sm font-semibold ${loc.titleCls}`}>{loc.title}</p>
+            <p className="text-xs text-slate-600">{locSubtitle}</p>
+          </div>
+          {!USE_MOCK && (
+            <button
+              type="button"
+              onClick={handleTestRealGps}
+              disabled={gpsLoading ? true : !hasZones}
+              className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-semibold text-accent-700 shadow-sm ring-1 ring-slate-200 transition-colors duration-200 hover:bg-accent-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${gpsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              Perbarui
+            </button>
+          )}
         </div>
-        {!USE_MOCK && (
-          <button
-            type="button"
-            onClick={handleTestRealGps}
-            disabled={gpsLoading}
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 text-sm font-semibold text-accent-700 shadow-sm ring-1 ring-slate-200 transition-colors duration-200 hover:bg-accent-50 disabled:opacity-50"
-          >
-            <RefreshCw className={`h-4 w-4 ${gpsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
-            Perbarui
-          </button>
+
+        {showZoneList && (
+          <div className="mt-3 border-t border-black/10 pt-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+              {isDriver ? 'Basecamp Absensi Driver' : 'Lokasi Absensi Diizinkan'}
+            </p>
+            <ul className="mt-1.5 space-y-1.5">
+              {displayedZones.map((zone) => {
+                const hasDist = zone.distance_meters !== undefined && zone.distance_meters !== null;
+                const insideZone = Boolean(zone.is_within_radius);
+                return (
+                  <li
+                    key={zone.code}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-white/70 px-2.5 py-1.5 ring-1 ring-black/5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-slate-800">{zone.name}</p>
+                      <p className="text-[11px] text-slate-500">Radius maks {zone.radius_meters} m</p>
+                    </div>
+                    {hasDist && (
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                          insideZone
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {formatDistance(zone.distance_meters)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </section>
 
@@ -411,10 +758,19 @@ export default function EmployeeView({
                 )}
                 {busy ? 'Memproses…' : action.label}
               </button>
-              {!isInsideGeofence && !gpsLoading && (
-                <p className="mt-2 text-center text-xs text-red-700">
-                  Absen hanya bisa dilakukan di dalam radius kantor.
+              {!hasZones ? (
+                <p className="mt-2 text-center text-xs text-amber-800">
+                  Belum ada zona absensi aktif untuk tipe karyawan {employee.employmentType}. Hubungi HR.
                 </p>
+              ) : (
+                !isInsideGeofence &&
+                !gpsLoading && (
+                  <p className="mt-2 text-center text-xs text-red-700">
+                    {isDriver
+                      ? 'Absen hanya bisa dilakukan di dalam radius basecamp driver yang ditentukan.'
+                      : 'Absen hanya bisa dilakukan di dalam radius kantor.'}
+                  </p>
+                )
               )}
             </>
           )}
@@ -678,32 +1034,57 @@ export default function EmployeeView({
       )}
 
       {/* Geofence simulator: demo mode only */}
-      {USE_MOCK && (
+      {USE_MOCK && hasZones && (
         <section className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white/60 p-3.5">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-600">
             Simulator Geofence (demo)
           </p>
-          <div className="grid grid-cols-2 gap-2">
-            {[
-              { inside: true, label: 'Di dalam radius', dist: 32, on: 'bg-emerald-600 text-white' },
-              { inside: false, label: 'Di luar radius', dist: 840, on: 'bg-red-600 text-white' },
-            ].map((o) => (
+          <div className={`grid gap-2 ${allowedZones.length > 1 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'}`}>
+            {allowedZones.length > 1 ? (
+              allowedZones.map((zone) => {
+                const isSelected = isInsideGeofence && mockZoneCode === zone.code;
+                return (
+                  <button
+                    key={zone.code}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => applyMockInside(zone)}
+                    className={`min-h-[44px] rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors duration-200 ${
+                      isSelected
+                        ? 'bg-emerald-600 text-white'
+                        : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    Di {zone.name.split(' ').slice(0, 2).join(' ')}
+                  </button>
+                );
+              })
+            ) : (
               <button
-                key={o.label}
                 type="button"
-                aria-pressed={isInsideGeofence === o.inside}
-                onClick={() => {
-                  setIsInsideGeofence(o.inside);
-                  setDistanceMeters(o.dist);
-                  setGpsError('');
-                }}
+                aria-pressed={isInsideGeofence}
+                onClick={() => applyMockInside(allowedZones[0])}
                 className={`min-h-[44px] rounded-lg px-3 text-sm font-medium transition-colors duration-200 ${
-                  isInsideGeofence === o.inside ? o.on : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  isInsideGeofence
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                {o.label}
+                Di dalam radius
               </button>
-            ))}
+            )}
+            <button
+              type="button"
+              aria-pressed={!isInsideGeofence}
+              onClick={applyMockOutside}
+              className={`min-h-[44px] rounded-lg px-3 text-xs font-medium transition-colors duration-200 sm:text-sm ${
+                !isInsideGeofence
+                  ? 'bg-red-600 text-white'
+                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Di luar radius
+            </button>
           </div>
           <p className="mt-2 text-xs text-slate-500">Tanggal aktif: {formatDateISO(now)}</p>
         </section>
