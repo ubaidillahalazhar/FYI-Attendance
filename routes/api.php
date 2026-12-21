@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AccountController;
+use App\Http\Controllers\Api\AttendanceAdjustmentController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\EmployeeController;
@@ -39,6 +40,11 @@ Route::middleware(['auth:sanctum', 'can:hr'])->group(function () {
     Route::patch('/leave-requests/{leaveRequest}/status', [LeaveRequestController::class, 'updateStatus']);
     Route::get('/admin/attendance-report', [AttendanceController::class, 'adminReport']);
     Route::get('/admin/attendance-report/export', [AttendanceController::class, 'exportCsv']);
+
+    // Attendance Adjustments (HR Koreksi Jam Presensi)
+    Route::post('/admin/attendances/adjust', [AttendanceAdjustmentController::class, 'adjust']);
+    Route::patch('/admin/attendances/{attendance}', [AttendanceAdjustmentController::class, 'update']);
+    Route::get('/admin/attendances/{attendance}/adjustments', [AttendanceAdjustmentController::class, 'history']);
 
     // Account Settings CRUD
     Route::get('/accounts', [AccountController::class, 'index']);

@@ -31,7 +31,10 @@ async function request(endpoint, options = {}) {
     const message = errData?.message
       ? errData.message
       : `API Error (${response.status})`;
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    error.errors = errData?.errors ?? null;
+    throw error;
   }
 
   if (response.status === 204) return null;
@@ -155,6 +158,45 @@ export const attendanceApi = {
     const query = month ? `?month=${encodeURIComponent(month)}` : '';
     return request(`/employees/${employeeId}/attendance${query}`);
   },
+
+  async adjustAttendance({
+    employeeId,
+    date,
+    actualIn = null,
+    actualOut = null,
+    reason,
+    confirmOverrideLeave = false,
+  }) {
+    return request('/admin/attendances/adjust', {
+      method: 'POST',
+      body: JSON.stringify({
+        employee_id: employeeId,
+        date,
+        actual_in: actualIn || null,
+        actual_out: actualOut || null,
+        reason,
+        confirm_override_leave: Boolean(confirmOverrideLeave),
+      }),
+    });
+  },
+
+  async updateAttendance(
+    attendanceId,
+    { actualIn = null, actualOut = null, reason, confirmOverrideLeave = false }
+  ) {
+    return request(`/admin/attendances/${attendanceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        actual_in: actualIn || null,
+        actual_out: actualOut || null,
+        reason,
+        confirm_override_leave: Boolean(confirmOverrideLeave),
+      }),
+    });
+  },
+
+  fetchAdjustments: (attendanceId) =>
+    request(`/admin/attendances/${attendanceId}/adjustments`),
 
   async clockIn({ latitude, longitude }) {
     return request('/attendance/clock-in', {

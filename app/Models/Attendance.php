@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Services\AttendanceCalculatorService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Attendance extends Model
 {
@@ -56,6 +58,19 @@ class Attendance extends Model
         return $this->belongsTo(Shift::class);
     }
 
+    public function adjustments(): HasMany
+    {
+        return $this->hasMany(AttendanceAdjustment::class, 'attendance_id')
+            ->orderByDesc('id');
+    }
+
+    public function latestAdjustment(): HasOne
+    {
+        // Tabel bersifat append-only, sehingga latestOfMany() berdasarkan id paling akurat di PostgreSQL
+        return $this->hasOne(AttendanceAdjustment::class, 'attendance_id')
+            ->latestOfMany();
+    }
+
     public function isLeave(): bool
     {
         return in_array($this->remark, self::LEAVE_REMARKS, true);
@@ -69,11 +84,11 @@ class Attendance extends Model
     {
         $this->loadMissing('shift');
 
-        $approved = OvertimeRequest::where('employee_id',$this->employee_id)
+        $approved = OvertimeRequest::where('employee_id', $this->employee_id)
             ->whereDate('overtime_date', $this->attendance_date)
             ->where('status', 'Approved')
             ->get();
-        $minutes = (int)$approved->sum('duration_minutes');
+        $minutes = (int) $approved->sum('duration_minutes');
 
         $overtimeData = [
             'overtime_reason' => $approved->pluck('reason')->implode('; ') ?: null,
@@ -90,9 +105,12 @@ class Attendance extends Model
         }
 
         $metrics = app(AttendanceCalculatorService::class)->calculate(
-            $this->shift->shift_in,$this->shift->shift_out,
-            $this->actual_in,$this->actual_out,
-            $this->shift->schedule_minutes,$minutes,
+            $this->shift->shift_in,
+            $this->shift->shift_out,
+            $this->actual_in,
+            $this->actual_out,
+            $this->shift->schedule_minutes,
+            $minutes,
             (bool) $this->is_no_clock_in,
             (bool) $this->is_no_clock_out
         );

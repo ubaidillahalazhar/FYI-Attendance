@@ -25,7 +25,8 @@ class AttendanceController extends Controller
      */
     public function adminReport(Request $request): JsonResponse
     {
-        $query = Attendance::with(['employee', 'shift'])
+        $query = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+            ->withCount('adjustments')
             ->orderByDesc('attendance_date')
             ->orderBy('employee_id');
 
@@ -60,7 +61,8 @@ class AttendanceController extends Controller
     public function employeeMonthlyHistory(Request $request, Employee $employee): JsonResponse
     {
         $query = $employee->attendances()
-            ->with(['employee', 'shift'])
+            ->with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+            ->withCount('adjustments')
             ->orderByDesc('attendance_date');
 
         if ($month = $request->string('month')->trim()->toString()) {
@@ -166,10 +168,14 @@ class AttendanceController extends Controller
         $attendance->load(['employee', 'shift']);
         $attendance->syncOvertime(); // overtime approved before the row existed
 
+        $freshAttendance = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+            ->withCount('adjustments')
+            ->findOrFail($attendance->id);
+
         return response()->json([
             'message' => "Clock In recorded successfully at {$geo['zone_name']}.",
             'geofence' => $geo,
-            'data' => new AttendanceReportResource($attendance->fresh(['employee', 'shift'])),
+            'data' => new AttendanceReportResource($freshAttendance),
         ], 201);
     }
 
@@ -257,10 +263,14 @@ class AttendanceController extends Controller
             ...$metrics,
         ]);
 
+        $freshAttendance = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+            ->withCount('adjustments')
+            ->findOrFail($attendance->id);
+
         return response()->json([
             'message' => "Clock Out recorded successfully at {$geo['zone_name']}.",
             'geofence' => $geo,
-            'data' => new AttendanceReportResource($attendance->fresh(['employee', 'shift'])),
+            'data' => new AttendanceReportResource($freshAttendance),
         ]);
     }
 

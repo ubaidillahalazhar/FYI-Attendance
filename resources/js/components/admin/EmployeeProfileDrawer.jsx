@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { X, Download, Briefcase, Mail, Clock, CalendarDays } from 'lucide-react';
+import { X, Download, Briefcase, Mail, Clock, CalendarDays, Pencil, Plus } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
 
@@ -20,17 +20,40 @@ const formatEarlyOut = (minutes) => {
   return `-${m}m`;
 };
 
-export default function EmployeeProfileDrawer({ employee, records, onClose }) {
-  const closeRef = useRef(null);
+function formatAdjustmentTooltip(adj, editCount) {
+  if (!adj) return 'Jam presensi pernah dikoreksi HR.';
+  const editor = adj.editorName || 'HR';
+  const inChange = `${adj.oldActualIn || '-'} → ${adj.newActualIn || '-'}`;
+  const outChange = `${adj.oldActualOut || '-'} → ${adj.newActualOut || '-'}`;
+  const countText = editCount > 1 ? ` (${editCount}x)` : '';
+  const reasonText = adj.reason ? ` · Alasan: ${adj.reason}` : '';
+  return `Koreksi HR${countText} oleh ${editor} (In: ${inChange}, Out: ${outChange})${reasonText}`;
+}
 
-  // Esc closes; focus moves into the dialog when it opens
+export default function EmployeeProfileDrawer({
+  employee,
+  records,
+  onClose,
+  onEditRecord,
+  onAddAdjustment,
+  disableEscape = false,
+}) {
+  const closeRef = useRef(null);
+  const showActions = Boolean(onEditRecord);
+
+  // Move focus into the dialog when it opens or switches employee
   useEffect(() => {
     if (!employee) return;
     closeRef.current?.focus();
+  }, [employee?.id]);
+
+  // Esc closes drawer only when no modal is open on top of it
+  useEffect(() => {
+    if (!employee || disableEscape) return;
     const onKey = (e) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [employee, onClose]);
+  }, [employee, disableEscape, onClose]);
 
   if (!employee) return null;
 
@@ -102,7 +125,7 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
           </div>
         </div>
 
-        {/* Metrics + Dedicated Download Action */}
+        {/* Metrics + Actions */}
         <div className="border-b border-slate-200 bg-slate-50 px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -115,14 +138,26 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleDownloadIndividualExcel}
-              className="inline-flex items-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-accent-700"
-            >
-              <Download className="h-4 w-4" />
-              Download as Excel
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onAddAdjustment && (
+                <button
+                  type="button"
+                  onClick={() => onAddAdjustment(employee)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Input Manual
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDownloadIndividualExcel}
+                className="inline-flex items-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-accent-700"
+              >
+                <Download className="h-4 w-4" />
+                Download as Excel
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -169,14 +204,28 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
                   <th className="px-3.5 py-2.5 font-semibold">Work Min</th>
                   <th className="px-3.5 py-2.5 font-semibold">OT (Hrs)</th>
                   <th className="px-3.5 py-2.5 font-semibold">Remark</th>
+                  {showActions && (
+                    <th className="px-3.5 py-2.5 text-center font-semibold">Aksi</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
+                {records.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={showActions ? 7 : 6}
+                      className="px-3.5 py-8 text-center text-slate-500"
+                    >
+                      Belum ada riwayat presensi yang tercatat.
+                    </td>
+                  </tr>
+                )}
                 {records.map((rec) => {
                   const absent = isAbsentRecord(rec);
                   const noClockIn = isNoClockInRecord(rec);
                   const noClockOut = isNoClockOutRecord(rec);
                   const earlyOut = isEarlyOutRecord(rec);
+                  const isEdited = Boolean(rec.isEdited);
                   const inLabel = rec.actualIn || (absent || noClockIn ? 'No Clock In' : '--:--');
                   const outLabel = rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
 
@@ -227,8 +276,42 @@ export default function EmployeeProfileDrawer({ employee, records, onClose }) {
                           {earlyOut && rec.remark !== 'Early Out' && (
                             <StatusBadge status="Early Out" />
                           )}
+                          {isEdited &&
+                            (showActions ? (
+                              <button
+                                type="button"
+                                onClick={() => onEditRecord(rec)}
+                                title={formatAdjustmentTooltip(rec.latestAdjustment, rec.editCount)}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-600/20 transition hover:bg-accent-100"
+                              >
+                                <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>Koreksi HR{rec.editCount > 1 ? ` · ${rec.editCount}x` : ''}</span>
+                              </button>
+                            ) : (
+                              <span
+                                title={formatAdjustmentTooltip(rec.latestAdjustment, rec.editCount)}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-600/20"
+                              >
+                                <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                                <span>Koreksi HR{rec.editCount > 1 ? ` · ${rec.editCount}x` : ''}</span>
+                              </span>
+                            ))}
                         </div>
                       </td>
+                      {showActions && (
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => onEditRecord(rec)}
+                            aria-label={`Edit jam presensi tanggal ${rec.date}`}
+                            title="Koreksi jam presensi"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

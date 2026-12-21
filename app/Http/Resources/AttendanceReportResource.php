@@ -9,6 +9,11 @@ class AttendanceReportResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $latestAdjustment = $this->relationLoaded('latestAdjustment')
+            ? $this->latestAdjustment
+            : null;
+        $editCount = (int) ($this->adjustments_count ?? ($latestAdjustment ? 1 : 0));
+
         return [
             'id' => $this->id,
             'employeeId' => $this->employee_id,
@@ -36,6 +41,23 @@ class AttendanceReportResource extends JsonResource
             'overtimeEnd' => $this->overtime_end ? substr($this->overtime_end, 0, 5) : '-',
             'overtimeMinutes' => (int) $this->overtime_minutes,
             'overtimeHours' => (float) $this->overtime_hours,
+            'isEdited' => $editCount > 0,
+            'editCount' => $editCount,
+            'latestAdjustment' => $latestAdjustment ? [
+                'id' => $latestAdjustment->id,
+                'editedBy' => $latestAdjustment->edited_by,
+                'editorName' => $latestAdjustment->relationLoaded('editor')
+                    ? $latestAdjustment->editor?->name
+                    : null,
+                'oldActualIn' => $latestAdjustment->old_actual_in ? substr($latestAdjustment->old_actual_in, 0, 5) : null,
+                'newActualIn' => $latestAdjustment->new_actual_in ? substr($latestAdjustment->new_actual_in, 0, 5) : null,
+                'oldActualOut' => $latestAdjustment->old_actual_out ? substr($latestAdjustment->old_actual_out, 0, 5) : null,
+                'newActualOut' => $latestAdjustment->new_actual_out ? substr($latestAdjustment->new_actual_out, 0, 5) : null,
+                'oldRemark' => $latestAdjustment->old_remark,
+                'newRemark' => $latestAdjustment->new_remark,
+                'reason' => $latestAdjustment->reason,
+                'createdAt' => $latestAdjustment->created_at?->toISOString(),
+            ] : null,
         ];
     }
 }

@@ -1,11 +1,29 @@
 import React from 'react';
+import { Pencil } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { ATTENDANCE_HEADERS } from '../../utils/exportExcel';
 
 const NAME_COL = 2; // index of 'Employee Name' in ATTENDANCE_HEADERS: stays visible on horizontal scroll
 const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 
-export default function AttendanceTable({ records, onSelectEmployee, onResetFilters }) {
+function formatAdjustmentTooltip(adj, editCount) {
+  if (!adj) return 'Jam presensi pernah dikoreksi HR.';
+  const editor = adj.editorName || 'HR';
+  const inChange = `${adj.oldActualIn || '-'} → ${adj.newActualIn || '-'}`;
+  const outChange = `${adj.oldActualOut || '-'} → ${adj.newActualOut || '-'}`;
+  const countText = editCount > 1 ? ` (${editCount}x)` : '';
+  const reasonText = adj.reason ? ` · Alasan: ${adj.reason}` : '';
+  return `Koreksi HR${countText} oleh ${editor} (In: ${inChange}, Out: ${outChange})${reasonText}`;
+}
+
+export default function AttendanceTable({
+  records,
+  onSelectEmployee,
+  onResetFilters,
+  onEditRecord,
+}) {
+  const showActions = Boolean(onEditRecord);
+
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="custom-scrollbar max-h-[65vh] overflow-auto">
@@ -23,6 +41,14 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                   {header}
                 </th>
               ))}
+              {showActions && (
+                <th
+                  scope="col"
+                  className="sticky right-0 top-0 z-20 whitespace-nowrap border-b border-l border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs font-semibold uppercase tracking-wide text-slate-600"
+                >
+                  Aksi
+                </th>
+              )}
             </tr>
           </thead>
 
@@ -30,7 +56,7 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
             {records.length === 0 ? (
               <tr>
                 <td
-                  colSpan={ATTENDANCE_HEADERS.length}
+                  colSpan={ATTENDANCE_HEADERS.length + (showActions ? 1 : 0)}
                   className="px-6 py-12 text-left text-sm text-slate-600 sm:text-center"
                 >
                   <p className="font-medium text-slate-700">No attendance records found.</p>
@@ -55,6 +81,7 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                 const isNoClockOut = !isLeave && !isAbsent && Boolean(row.isNoClockOut || row.remark === 'No Clock Out');
                 const isEarlyOut = !isLeave && !isAbsent && Boolean(row.isEarlyOut || row.remark === 'Early Out');
                 const earlyOutMinutes = isLeave || isAbsent ? 0 : Number(row.earlyOutMinutes || 0);
+                const isEdited = Boolean(row.isEdited);
 
                 return (
                   <tr key={row.id} className="group">
@@ -150,6 +177,26 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                         {isEarlyOut && row.remark !== 'Early Out' && (
                           <StatusBadge status="Early Out" />
                         )}
+                        {isEdited &&
+                          (showActions ? (
+                            <button
+                              type="button"
+                              onClick={() => onEditRecord(row)}
+                              title={formatAdjustmentTooltip(row.latestAdjustment, row.editCount)}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-accent-50 px-2 py-0.5 text-[11px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-600/20 transition hover:bg-accent-100"
+                            >
+                              <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>Koreksi HR{row.editCount > 1 ? ` · ${row.editCount}x` : ''}</span>
+                            </button>
+                          ) : (
+                            <span
+                              title={formatAdjustmentTooltip(row.latestAdjustment, row.editCount)}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-accent-50 px-2 py-0.5 text-[11px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-600/20"
+                            >
+                              <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>Koreksi HR{row.editCount > 1 ? ` · ${row.editCount}x` : ''}</span>
+                            </span>
+                          ))}
                       </div>
                     </td>
                     <td
@@ -183,6 +230,20 @@ export default function AttendanceTable({ records, onSelectEmployee, onResetFilt
                     <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-accent-800 group-hover:bg-accent-50/60">
                       {Number(row.overtimeHours).toFixed(2)}
                     </td>
+                    {showActions && (
+                      <td className="sticky right-0 z-[1] whitespace-nowrap border-l border-l-slate-200 bg-white px-3 py-3 text-center group-hover:bg-accent-50">
+                        <button
+                          type="button"
+                          onClick={() => onEditRecord(row)}
+                          aria-label={`Edit jam presensi ${row.employeeName} tanggal ${row.date}`}
+                          title="Koreksi jam presensi"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
+                        >
+                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })

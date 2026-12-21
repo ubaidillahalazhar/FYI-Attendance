@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
+import EditAttendanceModal from './EditAttendanceModal';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import OvertimeApprovals from './OvertimeApprovals';
 import LeaveApprovals from './LeaveApprovals';
@@ -109,8 +110,56 @@ export default function AdminView({
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleType, setPeopleType] = useState('');
+  const [editTarget, setEditTarget] = useState(null);
   const search = useDeferredValue(searchQuery.trim().toLowerCase());
   const closeDrawer = useCallback(() => setSelectedEmployeeId(null), []);
+  const closeEditModal = useCallback(() => setEditTarget(null), []);
+
+  const openEditRecord = useCallback(
+    (record) => {
+      const emp = employees.find((e) => e.id === record.employeeId) || {
+        id: record.employeeId,
+        name: record.employeeName,
+        employeeNo: record.employeeNo,
+        shiftName: record.shiftName,
+        shiftIn: record.shiftIn,
+        shiftOut: record.shiftOut,
+      };
+      setEditTarget({ mode: 'edit', record, employee: emp });
+    },
+    [employees]
+  );
+
+  const openCreateAdjustment = useCallback((employee) => {
+    setEditTarget({ mode: 'create', record: null, employee });
+  }, []);
+
+  const handleAdjustmentSaved = useCallback(
+    async (_updatedRecord, message) => {
+      setEditTarget(null);
+      if (onRefreshRecords) {
+        try {
+          await onRefreshRecords();
+        } catch (err) {
+          if (onShowToast) {
+            onShowToast(
+              `Koreksi tersimpan, tetapi gagal memuat ulang laporan: ${err.message}`,
+              'error'
+            );
+          }
+          return;
+        }
+      }
+      if (onShowToast) {
+        onShowToast(
+          message || 'Jam presensi berhasil dikoreksi dan dicatat pada riwayat audit.',
+          'success',
+          5000
+        );
+      }
+    },
+    [onRefreshRecords, onShowToast]
+  );
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash());
@@ -353,6 +402,7 @@ export default function AdminView({
               records={filteredRecords}
               onSelectEmployee={(empId) => setSelectedEmployeeId(empId)}
               onResetFilters={hasFilters ? resetFilters : null}
+              onEditRecord={openEditRecord}
             />
           </>
         )}
@@ -472,6 +522,16 @@ export default function AdminView({
         employee={selectedEmployee}
         records={selectedEmployeeRecords}
         onClose={closeDrawer}
+        onEditRecord={openEditRecord}
+        onAddAdjustment={openCreateAdjustment}
+        disableEscape={Boolean(editTarget)}
+      />
+
+      <EditAttendanceModal
+        target={editTarget}
+        onClose={closeEditModal}
+        onSaved={handleAdjustmentSaved}
+        onShowToast={onShowToast}
       />
     </div>
   );
