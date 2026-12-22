@@ -8,12 +8,118 @@ const LEAVE_TYPES = [
   { value: 'Cuti', label: 'Cuti', desc: 'Cuti tahunan/resmi' },
 ];
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
-const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'application/pdf']);
-const ALLOWED_EXT_RE = /\.(jpe?g|png|pdf)$/i;
+const MAX_FILE_BYTES = 500 * 1024; // 500 KB (selaras dengan max:500 di Laravel)
+const MAX_RAW_IMAGE_BYTES = 20 * 1024 * 1024; // Batas aman decoding di browser HP (20 MB)
+const MAX_DIMENSION_STEPS = [1920, 1440, 1280, 1024, 800, 640];
+const QUALITY_STEPS = [0.82, 0.70, 0.58, 0.46];
+
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png']);
+const PDF_MIMES = new Set(['application/pdf']);
+const IMAGE_EXT_RE = /\.(jpe?g|png)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
 
 const formatFileSize = (bytes) =>
-  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+
+function toJpegFileName(originalName = 'lampiran') {
+  const base = originalName.replace(/\.[^/.]+$/, '').trim();
+  return `${base || 'lampiran'}.jpg`;
+}
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('File gambar tidak dapat dibaca atau rusak.'));
+    };
+    img.src = objectUrl;
+  });
+}
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error('Browser gagal memproses kompresi gambar.'));
+          return;
+        }
+        resolve(blob);
+      },
+      type,
+      quality
+    );
+  });
+}
+
+async function compressImageToLimit(file, maxBytes) {
+  const img = await loadImage(file);
+  const origWidth = img.naturalWidth || img.width;
+  const origHeight = img.naturalHeight || img.height;
+
+  if (!origWidth || !origHeight) {
+    throw new Error('Dimensi gambar tidak valid.');
+  }
+
+  const longestSide = Math.max(origWidth, origHeight);
+  const dimensionSteps = [
+    ...new Set([
+      Math.min(longestSide, MAX_DIMENSION_STEPS[0]),
+      ...MAX_DIMENSION_STEPS.filter((d) => d < longestSide),
+    ]),
+  ].sort((a, b) => b - a);
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Browser tidak mendukung kompresi gambar otomatis.');
+  }
+
+  try {
+    for (const maxDim of dimensionSteps) {
+      const scale = Math.min(1, maxDim / longestSide);
+      const targetWidth = Math.max(1, Math.round(origWidth * scale));
+      const targetHeight = Math.max(1, Math.round(origHeight * scale));
+
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+
+      // Isi background putih agar PNG transparan tidak berubah hitam saat dikonversi ke JPEG.
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+      for (const quality of QUALITY_STEPS) {
+        const blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+        if (blob.size <= maxBytes) {
+          return new File([blob], toJpegFileName(file.name), {
+            type: 'image/jpeg',
+            lastModified: Date.now(),
+          });
+        }
+      }
+    }
+  } finally {
+    // Lepas memori canvas secepat mungkin, terutama di Safari iOS.
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
+  throw new Error(
+    'Gambar tidak dapat diperkecil di bawah 500 KB. Coba potong bagian yang tidak perlu atau pilih file lain.'
+  );
+}
 
 function countWorkdays(startStr, endStr) {
   if (!startStr || !endStr || endStr < startStr) return { workdays: 0, calendarDays: 0 };
@@ -36,18 +142,21 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
   const [endDate, setEndDate] = useState(today);
   const [reason, setReason] = useState('');
   const [attachment, setAttachment] = useState(null);
+  const [compressionInfo, setCompressionInfo] = useState(null);
+  const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef(null);
+  const compressionSeqRef = useRef(0);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e) => {
-      if (e.key === 'Escape' && !busy) onClose();
+      if (e.key === 'Escape' && !busy && !compressing) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, busy, onClose]);
+  }, [isOpen, busy, compressing, onClose]);
 
   const { workdays, calendarDays } = useMemo(
     () => countWorkdays(startDate, endDate),
@@ -57,12 +166,15 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
   if (!isOpen) return null;
 
   const resetForm = () => {
+    compressionSeqRef.current += 1;
     const freshToday = formatDateISO(new Date());
     setLeaveType('Izin');
     setStartDate(freshToday);
     setEndDate(freshToday);
     setReason('');
     setAttachment(null);
+    setCompressionInfo(null);
+    setCompressing(false);
     setError('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -75,33 +187,90 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
     setError('');
   };
 
-  const handleFileChange = (e) => {
+  const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
-    const mimeOk = ALLOWED_MIMES.has(file.type) || ALLOWED_EXT_RE.test(file.name);
-    if (!mimeOk) {
+    const isPdf =
+      PDF_MIMES.has(file.type) ||
+      (!file.type && PDF_EXT_RE.test(file.name)) ||
+      (PDF_EXT_RE.test(file.name) && !IMAGE_MIMES.has(file.type));
+    const isImage = IMAGE_MIMES.has(file.type) || (!isPdf && IMAGE_EXT_RE.test(file.name));
+
+    if (!isImage && !isPdf) {
       setError('File bukti harus berformat JPG, PNG, atau PDF.');
-      e.target.value = '';
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      setError('Ukuran file bukti maksimal 2 MB.');
-      e.target.value = '';
       return;
     }
 
+    if (isPdf) {
+      if (file.size > MAX_FILE_BYTES) {
+        setError('Ukuran file PDF maksimal 500 KB. Silakan kompres PDF terlebih dahulu.');
+        return;
+      }
+      compressionSeqRef.current += 1;
+      setCompressing(false);
+      setError('');
+      setAttachment(file);
+      setCompressionInfo(null);
+      return;
+    }
+
+    // Gambar yang sudah <= 500 KB dipakai langsung tanpa kompresi.
+    if (file.size <= MAX_FILE_BYTES) {
+      compressionSeqRef.current += 1;
+      setCompressing(false);
+      setError('');
+      setAttachment(file);
+      setCompressionInfo(null);
+      return;
+    }
+
+    if (file.size > MAX_RAW_IMAGE_BYTES) {
+      setError('Ukuran gambar asli terlalu besar (maksimal 20 MB sebelum kompresi).');
+      return;
+    }
+
+    const seq = compressionSeqRef.current + 1;
+    compressionSeqRef.current = seq;
     setError('');
-    setAttachment(file);
+    setCompressing(true);
+
+    try {
+      const compressedFile = await compressImageToLimit(file, MAX_FILE_BYTES);
+      if (compressionSeqRef.current !== seq) return;
+      setAttachment(compressedFile);
+      setCompressionInfo({
+        originalSize: file.size,
+        compressedSize: compressedFile.size,
+      });
+    } catch (err) {
+      if (compressionSeqRef.current !== seq) return;
+      setAttachment(null);
+      setCompressionInfo(null);
+      setError(
+        err?.message ||
+          'Gagal mengompres gambar di bawah 500 KB. Coba foto ulang atau pilih file yang lebih kecil.'
+      );
+    } finally {
+      if (compressionSeqRef.current === seq) {
+        setCompressing(false);
+      }
+    }
   };
 
   const clearFile = () => {
+    compressionSeqRef.current += 1;
+    setCompressing(false);
     setAttachment(null);
+    setCompressionInfo(null);
+    setError('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (compressing) return;
     setError('');
 
     if (!startDate || !endDate) {
@@ -151,7 +320,7 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="leave-modal-title"
-      onClick={() => !busy && onClose()}
+      onClick={() => !busy && !compressing && onClose()}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -171,10 +340,10 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
           </div>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || compressing}
             onClick={onClose}
             aria-label="Tutup form izin"
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -282,13 +451,16 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
           <div className="mt-3">
             <label
               htmlFor="leave-attachment"
-              className="mb-1.5 block text-sm font-semibold text-slate-700"
+              className="mb-1 block text-sm font-semibold text-slate-700"
             >
               Lampiran Bukti{' '}
               <span className="text-xs font-normal text-slate-500">
-                (opsional · JPG/PNG/PDF, maks 2 MB)
+                (opsional · JPG/PNG/PDF, maks 500 KB)
               </span>
             </label>
+            <p className="mb-2 text-[11px] text-slate-500">
+              Foto JPG/PNG di atas 500 KB akan dikompres otomatis sebelum dikirim.
+            </p>
             {leaveType === 'Sakit' && (
               <p className="mb-2 text-xs text-purple-700">
                 Disarankan melampirkan surat keterangan dokter jika tersedia.
@@ -304,7 +476,15 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
               className="hidden"
             />
 
-            {!attachment ? (
+            {compressing ? (
+              <div
+                aria-live="polite"
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-accent-300 bg-accent-50/60 px-4 py-3 text-sm font-medium text-accent-700"
+              >
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                Mengompres gambar agar ≤ 500 KB…
+              </div>
+            ) : !attachment ? (
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -321,7 +501,18 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
                     <p className="truncate text-xs font-semibold text-brand-900">
                       {attachment.name}
                     </p>
-                    <p className="text-[11px] text-slate-500">{formatFileSize(attachment.size)}</p>
+                    <p className="text-[11px] text-slate-500">
+                      {compressionInfo ? (
+                        <>
+                          <span className="font-medium text-emerald-700">
+                            {formatFileSize(compressionInfo.compressedSize)}
+                          </span>{' '}
+                          (dikompres otomatis dari {formatFileSize(compressionInfo.originalSize)})
+                        </>
+                      ) : (
+                        formatFileSize(attachment.size)
+                      )}
+                    </p>
                   </div>
                 </div>
                 <button
@@ -348,15 +539,15 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
           <div className="mt-5 flex gap-2.5 pb-1">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || compressing}
               onClick={onClose}
-              className="min-h-[48px] flex-1 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+              className="min-h-[48px] flex-1 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || compressing}
               className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-accent-600 text-sm font-semibold text-white shadow-sm transition hover:bg-accent-700 disabled:opacity-50"
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}

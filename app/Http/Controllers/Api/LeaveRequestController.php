@@ -97,12 +97,12 @@ class LeaveRequestController extends Controller
             'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
             'reason' => ['required', 'string', 'max:1000'],
             // Ubah 'nullable' -> 'required_if:leave_type,Sakit' jika surat dokter wajib untuk Sakit
-            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:2048'],
+            'attachment' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:500'],
         ], [
             'leave_type.in' => 'Jenis izin harus Izin, Sakit, atau Cuti.',
             'end_date.after_or_equal' => 'Tanggal selesai tidak boleh sebelum tanggal mulai.',
             'attachment.mimes' => 'File bukti harus berformat JPG, PNG, atau PDF.',
-            'attachment.max' => 'Ukuran file bukti maksimal 2 MB.',
+            'attachment.max' => 'Ukuran file bukti maksimal 500 KB.',
         ]);
 
         $start = Carbon::createFromFormat('!Y-m-d', $validated['start_date'])->startOfDay();
