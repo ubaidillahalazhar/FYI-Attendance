@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\GeofenceZoneController;
 use App\Http\Controllers\Api\LeaveRequestController;
 use App\Http\Controllers\Api\OvertimeController;
+use App\Http\Controllers\Api\ShiftController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/health', fn () => response()->json(['status' => 'ok', 'db' => 'postgresql']));
@@ -34,6 +35,7 @@ Route::middleware(['auth:sanctum', 'can:peserta'])->group(function () {
 Route::middleware(['auth:sanctum', 'can:hr'])->group(function () {
     Route::get('/employees', [EmployeeController::class, 'index']);
     Route::get('/employees/{employee}/attendance', [AttendanceController::class, 'employeeMonthlyHistory']);
+    Route::get('/shifts', [ShiftController::class, 'index']);
     Route::get('/overtime-requests', [OvertimeController::class, 'index']);
     Route::patch('/overtime-requests/{overtimeRequest}/status', [OvertimeController::class, 'updateStatus']);
     Route::get('/leave-requests', [LeaveRequestController::class, 'index']);

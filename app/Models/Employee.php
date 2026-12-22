@@ -17,6 +17,7 @@ class Employee extends Model
         'department',
         'employment_type',
         'shift_id',
+        'ramadhan_shift_id',
         'avatar_initials',
         'is_active',
     ];
@@ -27,7 +28,12 @@ class Employee extends Model
 
     public function shift(): BelongsTo
     {
-        return $this->belongsTo(Shift::class);
+        return $this->belongsTo(Shift::class, 'shift_id');
+    }
+
+    public function ramadhanShift(): BelongsTo
+    {
+        return $this->belongsTo(Shift::class, 'ramadhan_shift_id');
     }
 
     public function attendances(): HasMany

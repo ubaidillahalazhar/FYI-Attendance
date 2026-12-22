@@ -14,9 +14,35 @@ import {
   Hash,
 } from 'lucide-react';
 import PageHeader from '../common/PageHeader';
-import { accountApi, USE_MOCK } from '../../services/api';
+import { accountApi, shiftApi, USE_MOCK } from '../../services/api';
 
 const EMPLOYMENT_TYPES = ['Magang', 'Outsourcing', 'Driver'];
+
+const DEPARTMENTS = [
+  'Sales',
+  'Engineering',
+  'QC/QA',
+  'Purchasing',
+  'PPIC',
+  'Production',
+  'HRGA',
+  'MR',
+];
+
+const MOCK_SHIFTS = {
+  normal: [
+    { id: 101, code: 'OFFICE', name: 'OFFICE', shiftIn: '07:30', shiftOut: '16:35', isRamadhan: false },
+    { id: 102, code: 'OFFICE_JUMAT', name: 'OFFICE JUMAT', shiftIn: '07:30', shiftOut: '16:55', isRamadhan: false },
+    { id: 103, code: 'SHIFT_PAGI', name: 'SHIFT PAGI', shiftIn: '06:30', shiftOut: '15:25', isRamadhan: false },
+    { id: 104, code: 'SHIFT_JUMAT', name: 'SHIFT JUMAT', shiftIn: '06:30', shiftOut: '15:40', isRamadhan: false },
+  ],
+  ramadhan: [
+    { id: 201, code: 'SHIFT012', name: 'OFFICE RM', shiftIn: '07:00', shiftOut: '15:45', isRamadhan: true },
+    { id: 202, code: 'SHIFT013', name: 'OFFICE JUMAT RM', shiftIn: '07:00', shiftOut: '16:00', isRamadhan: true },
+    { id: 203, code: 'SHIFT010', name: 'SHIFT PAGI RM', shiftIn: '06:00', shiftOut: '14:55', isRamadhan: true },
+    { id: 204, code: 'SHIFT011', name: 'SHIFT JUMAT RM', shiftIn: '06:00', shiftOut: '15:10', isRamadhan: true },
+  ],
+};
 
 const MOCK_ACCOUNTS = [
   {
@@ -28,6 +54,17 @@ const MOCK_ACCOUNTS = [
     password: 'AdminYahata#2026',
     role: 'hr',
     employmentType: null,
+    department: 'HRGA',
+    shiftId: 101,
+    shiftName: 'OFFICE',
+    shiftCode: 'OFFICE',
+    shiftIn: '07:30',
+    shiftOut: '16:35',
+    ramadhanShiftId: 201,
+    ramadhanShiftName: 'OFFICE RM',
+    ramadhanShiftCode: 'SHIFT012',
+    ramadhanShiftIn: '07:00',
+    ramadhanShiftOut: '15:45',
   },
   {
     id: 2,
@@ -38,6 +75,17 @@ const MOCK_ACCOUNTS = [
     password: 'BudiPKL#001',
     role: 'peserta',
     employmentType: 'Magang',
+    department: 'Engineering',
+    shiftId: 101,
+    shiftName: 'OFFICE',
+    shiftCode: 'OFFICE',
+    shiftIn: '07:30',
+    shiftOut: '16:35',
+    ramadhanShiftId: 201,
+    ramadhanShiftName: 'OFFICE RM',
+    ramadhanShiftCode: 'SHIFT012',
+    ramadhanShiftIn: '07:00',
+    ramadhanShiftOut: '15:45',
   },
   {
     id: 3,
@@ -48,6 +96,17 @@ const MOCK_ACCOUNTS = [
     password: 'SitiPKL#002',
     role: 'peserta',
     employmentType: 'Outsourcing',
+    department: 'Production',
+    shiftId: 103,
+    shiftName: 'SHIFT PAGI',
+    shiftCode: 'SHIFT_PAGI',
+    shiftIn: '06:30',
+    shiftOut: '15:25',
+    ramadhanShiftId: 203,
+    ramadhanShiftName: 'SHIFT PAGI RM',
+    ramadhanShiftCode: 'SHIFT010',
+    ramadhanShiftIn: '06:00',
+    ramadhanShiftOut: '14:55',
   },
 ];
 
@@ -59,6 +118,9 @@ const INITIAL_FORM = {
   password: '',
   role: 'peserta',
   employmentType: 'Magang',
+  department: '',
+  shiftId: '',
+  ramadhanShiftId: '',
 };
 
 const ROLE_LABELS = {
@@ -89,8 +151,16 @@ function computeNextEmployeeNo(employees = [], accounts = []) {
   return `EMP-${year}-${String(maxNum + 1).padStart(3, '0')}`;
 }
 
-export default function AccountSettings({ employees = [] }) {
+function formatShiftOption(shift) {
+  return `${shift.name} (${shift.code}) · ${shift.shiftIn}–${shift.shiftOut}`;
+}
+
+export default function AccountSettings({ employees = [], onRefreshEmployees }) {
   const [accounts, setAccounts] = useState(() => (USE_MOCK ? MOCK_ACCOUNTS : []));
+  const [shifts, setShifts] = useState(() =>
+    USE_MOCK ? MOCK_SHIFTS : { normal: [], ramadhan: [] }
+  );
+  const [shiftLoadError, setShiftLoadError] = useState('');
   const [serverNextEmployeeNo, setServerNextEmployeeNo] = useState('');
   const [loading, setLoading] = useState(!USE_MOCK);
   const [pageError, setPageError] = useState('');
@@ -109,37 +179,86 @@ export default function AccountSettings({ employees = [] }) {
   const [formError, setFormError] = useState('');
 
   const isHrRole = formData.role === 'hr';
-  const showEmploymentTypeField = !editingAccount && !formData.employeeId;
-  const needsEmploymentType = showEmploymentTypeField && !isHrRole;
+  const isNewRecord = !editingAccount && !formData.employeeId;
+  const showEmploymentTypeField = isNewRecord;
+  const needsEmploymentType = isNewRecord && !isHrRole;
+  const needsOrgAndShifts = isNewRecord && !isHrRole;
 
   const autoEmployeeNo = useMemo(
     () => serverNextEmployeeNo || computeNextEmployeeNo(employees, accounts),
     [serverNextEmployeeNo, employees, accounts]
   );
 
+  const currentEmployeeMeta = useMemo(() => {
+    if (editingAccount) return editingAccount;
+    if (!formData.employeeId) return null;
+    return employees.find((item) => String(item.id) === String(formData.employeeId)) || null;
+  }, [editingAccount, formData.employeeId, employees]);
+
+  const hasLegacyDepartment = Boolean(
+    currentEmployeeMeta?.department && !DEPARTMENTS.includes(currentEmployeeMeta.department)
+  );
+  const hasLegacyNormalShift = Boolean(
+    shifts.normal.length > 0 &&
+      currentEmployeeMeta?.shiftId &&
+      !shifts.normal.some((s) => String(s.id) === String(currentEmployeeMeta.shiftId))
+  );
+  const hasLegacyRamadhanShift = Boolean(
+    shifts.ramadhan.length > 0 &&
+      currentEmployeeMeta?.ramadhanShiftId &&
+      !shifts.ramadhan.some((s) => String(s.id) === String(currentEmployeeMeta.ramadhanShiftId))
+  );
+
   useEffect(() => {
     if (USE_MOCK) return;
     let active = true;
     setLoading(true);
-    accountApi
-      .list()
-      .then((res) => {
-        if (active) {
-          setAccounts(res.data || []);
-          if (res.nextEmployeeNo) setServerNextEmployeeNo(res.nextEmployeeNo);
+
+    Promise.allSettled([accountApi.list(), shiftApi.list()])
+      .then(([accRes, shiftRes]) => {
+        if (!active) return;
+
+        if (accRes.status === 'fulfilled') {
+          setAccounts(accRes.value.data || []);
+          if (accRes.value.nextEmployeeNo) setServerNextEmployeeNo(accRes.value.nextEmployeeNo);
           setPageError('');
+        } else {
+          setPageError(accRes.reason?.message || 'Gagal memuat daftar akun.');
         }
-      })
-      .catch((err) => {
-        if (active) setPageError(err.message || 'Gagal memuat daftar akun.');
+
+        if (shiftRes.status === 'fulfilled') {
+          const payload = shiftRes.value || {};
+          const list = Array.isArray(payload.data) ? payload.data : [];
+          setShifts({
+            normal: Array.isArray(payload.normal)
+              ? payload.normal
+              : list.filter((s) => !s.isRamadhan),
+            ramadhan: Array.isArray(payload.ramadhan)
+              ? payload.ramadhan
+              : list.filter((s) => s.isRamadhan),
+          });
+          setShiftLoadError('');
+        } else {
+          setShiftLoadError(shiftRes.reason?.message || 'Gagal memuat daftar shift.');
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
       });
+
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !submitting) setIsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen, submitting]);
 
   const toggleRowPassword = (id) => {
     setVisiblePasswords((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -178,6 +297,17 @@ export default function AccountSettings({ employees = [] }) {
   };
 
   const openEditModal = (account) => {
+    const matchedDept = DEPARTMENTS.includes(account.department) ? account.department : '';
+    const matchedShiftId =
+      account.shiftId && shifts.normal.some((s) => String(s.id) === String(account.shiftId))
+        ? String(account.shiftId)
+        : '';
+    const matchedRamadhanShiftId =
+      account.ramadhanShiftId &&
+      shifts.ramadhan.some((s) => String(s.id) === String(account.ramadhanShiftId))
+        ? String(account.ramadhanShiftId)
+        : '';
+
     setEditingAccount(account);
     setFormData({
       employeeId: account.employeeId ? String(account.employeeId) : '',
@@ -187,6 +317,9 @@ export default function AccountSettings({ employees = [] }) {
       password: account.password || '',
       role: account.role || 'peserta',
       employmentType: account.role === 'hr' ? '' : account.employmentType || '',
+      department: matchedDept,
+      shiftId: matchedShiftId,
+      ramadhanShiftId: matchedRamadhanShiftId,
     });
     setFormError('');
     setShowModalPassword(false);
@@ -198,6 +331,7 @@ export default function AccountSettings({ employees = [] }) {
       ...prev,
       role: nextRole,
       employmentType: nextRole === 'hr' ? '' : (prev.employmentType || 'Magang'),
+      department: nextRole === 'hr' && !prev.department ? 'HRGA' : prev.department,
     }));
   };
 
@@ -211,8 +345,20 @@ export default function AccountSettings({ employees = [] }) {
       }));
       return;
     }
+
     const emp = employees.find((item) => String(item.id) === String(selectedId));
     if (emp) {
+      const matchedDept = DEPARTMENTS.includes(emp.department) ? emp.department : '';
+      const matchedShiftId =
+        emp.shiftId && shifts.normal.some((s) => String(s.id) === String(emp.shiftId))
+          ? String(emp.shiftId)
+          : '';
+      const matchedRamadhanShiftId =
+        emp.ramadhanShiftId &&
+        shifts.ramadhan.some((s) => String(s.id) === String(emp.ramadhanShiftId))
+          ? String(emp.ramadhanShiftId)
+          : '';
+
       setFormData((prev) => ({
         ...prev,
         employeeId: String(emp.id),
@@ -221,6 +367,9 @@ export default function AccountSettings({ employees = [] }) {
         email: emp.email || prev.email,
         role: 'peserta',
         employmentType: emp.employmentType || 'Magang',
+        department: matchedDept,
+        shiftId: matchedShiftId,
+        ramadhanShiftId: matchedRamadhanShiftId,
       }));
     }
   };
@@ -239,6 +388,18 @@ export default function AccountSettings({ employees = [] }) {
       setFormError('Tipe Peserta wajib dipilih (Magang, Outsourcing, atau Driver).');
       return;
     }
+    if (needsOrgAndShifts && !DEPARTMENTS.includes(formData.department)) {
+      setFormError('Department wajib dipilih.');
+      return;
+    }
+    if (needsOrgAndShifts && !formData.shiftId) {
+      setFormError('Shift Normal wajib dipilih.');
+      return;
+    }
+    if (needsOrgAndShifts && !formData.ramadhanShiftId) {
+      setFormError('Shift Ramadhan wajib dipilih.');
+      return;
+    }
 
     const payload = {
       employeeId: formData.employeeId ? Number(formData.employeeId) : null,
@@ -248,9 +409,17 @@ export default function AccountSettings({ employees = [] }) {
       password: formData.password.trim(),
       role: formData.role,
       employmentType: needsEmploymentType ? formData.employmentType : null,
+      department: formData.department || null,
+      shiftId: formData.shiftId ? Number(formData.shiftId) : null,
+      ramadhanShiftId: formData.ramadhanShiftId ? Number(formData.ramadhanShiftId) : null,
     };
 
     if (USE_MOCK) {
+      const pickedNormal = shifts.normal.find((s) => String(s.id) === String(payload.shiftId));
+      const pickedRamadhan = shifts.ramadhan.find(
+        (s) => String(s.id) === String(payload.ramadhanShiftId)
+      );
+
       if (editingAccount) {
         setAccounts((prev) =>
           prev.map((acc) =>
@@ -260,12 +429,38 @@ export default function AccountSettings({ employees = [] }) {
                   ...payload,
                   employmentType: payload.role === 'hr' ? null : acc.employmentType,
                   password: payload.password || acc.password,
+                  department: payload.department ?? acc.department,
+                  shiftId: payload.shiftId ?? acc.shiftId,
+                  shiftName: pickedNormal?.name ?? acc.shiftName,
+                  shiftCode: pickedNormal?.code ?? acc.shiftCode,
+                  shiftIn: pickedNormal?.shiftIn ?? acc.shiftIn,
+                  shiftOut: pickedNormal?.shiftOut ?? acc.shiftOut,
+                  ramadhanShiftId: payload.ramadhanShiftId ?? acc.ramadhanShiftId,
+                  ramadhanShiftName: pickedRamadhan?.name ?? acc.ramadhanShiftName,
+                  ramadhanShiftCode: pickedRamadhan?.code ?? acc.ramadhanShiftCode,
+                  ramadhanShiftIn: pickedRamadhan?.shiftIn ?? acc.ramadhanShiftIn,
+                  ramadhanShiftOut: pickedRamadhan?.shiftOut ?? acc.ramadhanShiftOut,
                 }
               : acc
           )
         );
       } else {
-        setAccounts((prev) => [{ id: Date.now(), ...payload }, ...prev]);
+        setAccounts((prev) => [
+          {
+            id: Date.now(),
+            ...payload,
+            department: payload.department ?? (payload.role === 'hr' ? 'HRGA' : null),
+            shiftName: pickedNormal?.name ?? null,
+            shiftCode: pickedNormal?.code ?? null,
+            shiftIn: pickedNormal?.shiftIn ?? null,
+            shiftOut: pickedNormal?.shiftOut ?? null,
+            ramadhanShiftName: pickedRamadhan?.name ?? null,
+            ramadhanShiftCode: pickedRamadhan?.code ?? null,
+            ramadhanShiftIn: pickedRamadhan?.shiftIn ?? null,
+            ramadhanShiftOut: pickedRamadhan?.shiftOut ?? null,
+          },
+          ...prev,
+        ]);
       }
       setIsModalOpen(false);
       return;
@@ -288,6 +483,13 @@ export default function AccountSettings({ employees = [] }) {
           setAccounts((prev) => [res.data, ...prev]);
         }
         if (res?.nextEmployeeNo) setServerNextEmployeeNo(res.nextEmployeeNo);
+      }
+      if (onRefreshEmployees) {
+        try {
+          await onRefreshEmployees();
+        } catch {
+          // Abaikan jika refresh direktori gagal setelah akun berhasil disimpan
+        }
       }
       setIsModalOpen(false);
     } catch (err) {
@@ -321,7 +523,10 @@ export default function AccountSettings({ employees = [] }) {
         !q ||
         (acc.employeeName || '').toLowerCase().includes(q) ||
         (acc.employeeNo || '').toLowerCase().includes(q) ||
-        (acc.email || '').toLowerCase().includes(q);
+        (acc.email || '').toLowerCase().includes(q) ||
+        (acc.department || '').toLowerCase().includes(q) ||
+        (acc.shiftName || '').toLowerCase().includes(q) ||
+        (acc.ramadhanShiftName || '').toLowerCase().includes(q);
       const matchRole = !roleFilter || acc.role === roleFilter;
       return matchText && matchRole;
     });
@@ -331,7 +536,7 @@ export default function AccountSettings({ employees = [] }) {
     <>
       <PageHeader
         title="Account Settings"
-        description="Kelola daftar akun terdaftar, Employee Name, kredensial email & password, serta hak akses pengguna."
+        description="Kelola daftar akun terdaftar, Employee Name, department, jadwal shift normal & Ramadhan, serta kredensial login."
       >
         <button
           type="button"
@@ -346,6 +551,12 @@ export default function AccountSettings({ employees = [] }) {
       {pageError && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
           {pageError}
+        </div>
+      )}
+
+      {shiftLoadError && (
+        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+          Daftar master shift belum bisa dimuat: {shiftLoadError}
         </div>
       )}
 
@@ -367,7 +578,7 @@ export default function AccountSettings({ employees = [] }) {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari employee name, employee no, atau email..."
+            placeholder="Cari nama, nomor peserta, email, department, atau shift..."
             className={`${inputCls} pl-10`}
           />
         </div>
@@ -396,6 +607,7 @@ export default function AccountSettings({ employees = [] }) {
             <tr>
               <th scope="col" className="px-4 py-3 font-semibold">No.</th>
               <th scope="col" className="px-4 py-3 font-semibold">Employee Name</th>
+              <th scope="col" className="px-4 py-3 font-semibold">Dept &amp; Shift</th>
               <th scope="col" className="px-4 py-3 font-semibold">Email</th>
               <th scope="col" className="px-4 py-3 font-semibold">Password</th>
               <th scope="col" className="px-4 py-3 font-semibold">Role</th>
@@ -405,13 +617,13 @@ export default function AccountSettings({ employees = [] }) {
           <tbody className="divide-y divide-slate-100">
             {loading ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                   Memuat daftar akun...
                 </td>
               </tr>
             ) : filteredAccounts.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-10 text-center text-slate-600">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-600">
                   Tidak ada akun terdaftar yang cocok dengan pencarian.
                 </td>
               </tr>
@@ -439,6 +651,26 @@ export default function AccountSettings({ employees = [] }) {
                           )}
                         </span>
                       )}
+                    </td>
+
+                    <td className="whitespace-nowrap px-4 py-3 text-xs">
+                      <div className="font-semibold text-slate-800">
+                        {account.department || <span className="italic text-slate-400">Belum dipilih</span>}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                        <span className="font-sans font-semibold text-slate-500">N:</span>{' '}
+                        {account.shiftName
+                          ? `${account.shiftName} (${account.shiftIn}–${account.shiftOut})`
+                          : '-'}
+                      </div>
+                      <div className="font-mono text-[11px] text-amber-700">
+                        <span className="font-sans font-semibold text-amber-600">RM:</span>{' '}
+                        {account.ramadhanShiftName ? (
+                          `${account.ramadhanShiftName} (${account.ramadhanShiftIn}–${account.ramadhanShiftOut})`
+                        ) : (
+                          <span className="font-sans italic text-slate-400">Belum dipilih</span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
@@ -531,14 +763,14 @@ export default function AccountSettings({ employees = [] }) {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-lg font-bold text-brand-900">
                   {editingAccount ? 'Edit Akun Pengguna' : 'Tambah Akun Baru'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Hubungkan Employee Name dengan kredensial email dan password login.
+                  Hubungkan Employee Name dengan department, jadwal shift, dan kredensial login.
                 </p>
               </div>
               <button
@@ -718,6 +950,108 @@ export default function AccountSettings({ employees = [] }) {
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* Department */}
+              <div>
+                <label
+                  htmlFor="account-department"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Department {needsOrgAndShifts && <span className="text-red-500">*</span>}
+                </label>
+                <select
+                  id="account-department"
+                  value={formData.department}
+                  onChange={(e) => setFormData((prev) => ({ ...prev, department: e.target.value }))}
+                  required={needsOrgAndShifts}
+                  className={inputCls}
+                >
+                  <option value="">-- Pilih Department --</option>
+                  {DEPARTMENTS.map((dept) => (
+                    <option key={dept} value={dept}>
+                      {dept}
+                    </option>
+                  ))}
+                </select>
+                {hasLegacyDepartment && !formData.department && (
+                  <p className="mt-1 text-[11px] text-amber-700">
+                    Saat ini: <span className="font-semibold">{currentEmployeeMeta.department}</span>.
+                    Biarkan kosong untuk mempertahankan, atau pilih opsi baru di atas.
+                  </p>
+                )}
+              </div>
+
+              {/* Shift Normal & Shift Ramadhan (2 dropdown terpisah) */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="account-shift-normal"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    Shift Normal {needsOrgAndShifts && <span className="text-red-500">*</span>}
+                  </label>
+                  <select
+                    id="account-shift-normal"
+                    value={formData.shiftId}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, shiftId: e.target.value }))}
+                    required={needsOrgAndShifts}
+                    className={inputCls}
+                  >
+                    <option value="">-- Pilih Shift Normal --</option>
+                    {shifts.normal.map((shift) => (
+                      <option key={shift.id} value={String(shift.id)}>
+                        {formatShiftOption(shift)}
+                      </option>
+                    ))}
+                  </select>
+                  {hasLegacyNormalShift && !formData.shiftId && (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      Saat ini: <span className="font-semibold">{currentEmployeeMeta.shiftName}</span>
+                      {currentEmployeeMeta.shiftIn
+                        ? ` (${currentEmployeeMeta.shiftIn}–${currentEmployeeMeta.shiftOut})`
+                        : ''}
+                      . Pilih ulang untuk mengganti.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="account-shift-ramadhan"
+                    className="mb-1.5 block text-xs font-semibold text-slate-700"
+                  >
+                    Shift Ramadhan {needsOrgAndShifts && <span className="text-red-500">*</span>}
+                  </label>
+                  <select
+                    id="account-shift-ramadhan"
+                    value={formData.ramadhanShiftId}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, ramadhanShiftId: e.target.value }))
+                    }
+                    required={needsOrgAndShifts}
+                    className={inputCls}
+                  >
+                    <option value="">-- Pilih Shift Ramadhan --</option>
+                    {shifts.ramadhan.map((shift) => (
+                      <option key={shift.id} value={String(shift.id)}>
+                        {formatShiftOption(shift)}
+                      </option>
+                    ))}
+                  </select>
+                  {hasLegacyRamadhanShift && !formData.ramadhanShiftId && (
+                    <p className="mt-1 text-[11px] text-amber-700">
+                      Saat ini:{' '}
+                      <span className="font-semibold">{currentEmployeeMeta.ramadhanShiftName}</span>
+                      . Pilih ulang untuk mengganti.
+                    </p>
+                  )}
+                  {isHrRole && isNewRecord && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Opsional untuk HR; kosongkan untuk memakai shift default.
+                    </p>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">

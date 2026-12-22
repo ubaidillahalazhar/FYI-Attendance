@@ -17,9 +17,20 @@ class AccountController extends Controller
 {
     private const EMPLOYMENT_TYPES = ['Magang', 'Outsourcing', 'Driver'];
 
+    private const DEPARTMENTS = [
+        'Sales',
+        'Engineering',
+        'QC/QA',
+        'Purchasing',
+        'PPIC',
+        'Production',
+        'HRGA',
+        'MR',
+    ];
+
     public function index(): JsonResponse
     {
-        $accounts = User::with('employee')
+        $accounts = User::with(['employee.shift', 'employee.ramadhanShift'])
             ->orderByDesc('id')
             ->get()
             ->map(fn (User $user) => $this->formatAccount($user));
@@ -34,18 +45,52 @@ class AccountController extends Controller
     {
         $isNewPeserta = $request->input('role') === 'peserta' && empty($request->input('employee_id'));
 
-        $validated = $request->validate([
-            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
-            'employee_name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:6'],
-            'role' => ['required', Rule::in(['hr', 'peserta'])],
-            'employment_type' => [
-                Rule::requiredIf($isNewPeserta),
-                'nullable',
-                Rule::in(self::EMPLOYMENT_TYPES),
+        $validated = $request->validate(
+            [
+                'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+                'employee_name' => ['required', 'string', 'max:255'],
+                'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+                'password' => ['required', 'string', 'min:6'],
+                'role' => ['required', Rule::in(['hr', 'peserta'])],
+                'employment_type' => [
+                    Rule::requiredIf($isNewPeserta),
+                    'nullable',
+                    Rule::in(self::EMPLOYMENT_TYPES),
+                ],
+                'department' => [
+                    Rule::requiredIf($isNewPeserta),
+                    'nullable',
+                    'string',
+                    Rule::in(self::DEPARTMENTS),
+                ],
+                'shift_id' => [
+                    Rule::requiredIf($isNewPeserta),
+                    'nullable',
+                    'integer',
+                    Rule::exists('shifts', 'id')->where(fn ($q) => $q
+                        ->where('is_selectable', true)
+                        ->where('is_active', true)
+                        ->where('is_ramadhan', false)),
+                ],
+                'ramadhan_shift_id' => [
+                    Rule::requiredIf($isNewPeserta),
+                    'nullable',
+                    'integer',
+                    Rule::exists('shifts', 'id')->where(fn ($q) => $q
+                        ->where('is_selectable', true)
+                        ->where('is_active', true)
+                        ->where('is_ramadhan', true)),
+                ],
             ],
-        ]);
+            [
+                'department.required' => 'Department wajib dipilih.',
+                'department.in' => 'Department harus salah satu dari daftar yang tersedia.',
+                'shift_id.required' => 'Shift Normal wajib dipilih.',
+                'shift_id.exists' => 'Shift Normal yang dipilih tidak valid.',
+                'ramadhan_shift_id.required' => 'Shift Ramadhan wajib dipilih.',
+                'ramadhan_shift_id.exists' => 'Shift Ramadhan yang dipilih tidak valid.',
+            ]
+        );
 
         // Pastikan role HR tidak pernah menyimpan tipe peserta kiriman client.
         $employmentType = $validated['role'] === 'hr'
@@ -53,11 +98,24 @@ class AccountController extends Controller
             : ($validated['employment_type'] ?? null);
 
         $user = DB::transaction(function () use ($validated, $employmentType) {
+            $hasRamadhanShiftCol = Schema::hasColumn('employees', 'ramadhan_shift_id');
+
             if (!empty($validated['employee_id'])) {
                 $employee = Employee::find($validated['employee_id']);
 
-                if ($employee && empty($employee->employee_no)) {
-                    $employee->employee_no = $this->generateNextEmployeeNo();
+                if ($employee) {
+                    if (empty($employee->employee_no)) {
+                        $employee->employee_no = $this->generateNextEmployeeNo();
+                    }
+                    if (!empty($validated['department']) && Schema::hasColumn('employees', 'department')) {
+                        $employee->department = $validated['department'];
+                    }
+                    if (!empty($validated['shift_id']) && Schema::hasColumn('employees', 'shift_id')) {
+                        $employee->shift_id = $validated['shift_id'];
+                    }
+                    if (!empty($validated['ramadhan_shift_id']) && $hasRamadhanShiftCol) {
+                        $employee->ramadhan_shift_id = $validated['ramadhan_shift_id'];
+                    }
                     $employee->save();
                 }
             } else {
@@ -83,10 +141,17 @@ class AccountController extends Controller
                     };
                 }
                 if (Schema::hasColumn('employees', 'department')) {
-                    $employee->department = $validated['role'] === 'hr' ? 'HR & GA' : 'Production';
+                    $employee->department = $validated['department']
+                        ?? ($validated['role'] === 'hr' ? 'HRGA' : 'Production');
                 }
                 if (Schema::hasColumn('employees', 'shift_id')) {
-                    $employee->shift_id = Shift::query()->value('id');
+                    $employee->shift_id = $validated['shift_id']
+                        ?? Shift::selectable()->normal()->orderBy('code')->value('id')
+                        ?? Shift::query()->value('id');
+                }
+                if ($hasRamadhanShiftCol) {
+                    $employee->ramadhan_shift_id = $validated['ramadhan_shift_id']
+                        ?? Shift::selectable()->ramadhan()->orderBy('code')->value('id');
                 }
 
                 $employee->save();
@@ -102,7 +167,7 @@ class AccountController extends Controller
             ]);
         });
 
-        $user->load('employee');
+        $user->load(['employee.shift', 'employee.ramadhanShift']);
 
         return response()->json([
             'message' => 'Akun berhasil ditambahkan.',
@@ -113,14 +178,38 @@ class AccountController extends Controller
 
     public function update(Request $request, User $user): JsonResponse
     {
-        $validated = $request->validate([
-            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
-            'employee_name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
-            'password' => ['nullable', 'string', 'min:6'],
-            'role' => ['required', Rule::in(['hr', 'peserta'])],
-            'employment_type' => ['nullable', Rule::in(self::EMPLOYMENT_TYPES)],
-        ]);
+        $validated = $request->validate(
+            [
+                'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+                'employee_name' => ['required', 'string', 'max:255'],
+                'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
+                'password' => ['nullable', 'string', 'min:6'],
+                'role' => ['required', Rule::in(['hr', 'peserta'])],
+                'employment_type' => ['nullable', Rule::in(self::EMPLOYMENT_TYPES)],
+                'department' => ['nullable', 'string', Rule::in(self::DEPARTMENTS)],
+                'shift_id' => [
+                    'nullable',
+                    'integer',
+                    Rule::exists('shifts', 'id')->where(fn ($q) => $q
+                        ->where('is_selectable', true)
+                        ->where('is_active', true)
+                        ->where('is_ramadhan', false)),
+                ],
+                'ramadhan_shift_id' => [
+                    'nullable',
+                    'integer',
+                    Rule::exists('shifts', 'id')->where(fn ($q) => $q
+                        ->where('is_selectable', true)
+                        ->where('is_active', true)
+                        ->where('is_ramadhan', true)),
+                ],
+            ],
+            [
+                'department.in' => 'Department harus salah satu dari daftar yang tersedia.',
+                'shift_id.exists' => 'Shift Normal yang dipilih tidak valid.',
+                'ramadhan_shift_id.exists' => 'Shift Ramadhan yang dipilih tidak valid.',
+            ]
+        );
 
         DB::transaction(function () use ($user, $validated) {
             $user->employee_id = $validated['employee_id'] ?? $user->employee_id;
@@ -147,11 +236,20 @@ class AccountController extends Controller
                 ) {
                     $employee->employment_type = $validated['employment_type'];
                 }
+                if (!empty($validated['department']) && Schema::hasColumn('employees', 'department')) {
+                    $employee->department = $validated['department'];
+                }
+                if (!empty($validated['shift_id']) && Schema::hasColumn('employees', 'shift_id')) {
+                    $employee->shift_id = $validated['shift_id'];
+                }
+                if (!empty($validated['ramadhan_shift_id']) && Schema::hasColumn('employees', 'ramadhan_shift_id')) {
+                    $employee->ramadhan_shift_id = $validated['ramadhan_shift_id'];
+                }
                 $employee->save();
             }
         });
 
-        $user->load('employee');
+        $user->load(['employee.shift', 'employee.ramadhanShift']);
 
         return response()->json([
             'message' => 'Akun berhasil diperbarui.',
@@ -216,15 +314,36 @@ class AccountController extends Controller
             }
         }
 
+        $employee = $user->employee;
+        $shift = $employee?->shift;
+        $ramadhanShift = $employee?->ramadhanShift;
+
         return [
             'id' => $user->id,
             'employeeId' => $user->employee_id,
-            'employeeNo' => $user->employee?->employee_no,
-            'employeeName' => $user->employee?->name ?? $user->name,
+            'employeeNo' => $employee?->employee_no,
+            'employeeName' => $employee?->name ?? $user->name,
             'email' => $user->email,
             'password' => $decryptedPassword,
             'role' => $user->role,
-            'employmentType' => $user->employee?->employment_type,
+            'employmentType' => $employee?->employment_type,
+            'department' => $employee?->department,
+            'shiftId' => $employee?->shift_id,
+            'shiftName' => $shift?->name,
+            'shiftCode' => $shift?->code,
+            'shiftIn' => $shift?->shift_in ? substr((string) $shift->shift_in, 0, 5) : null,
+            'shiftOut' => $shift?->shift_out ? substr((string) $shift->shift_out, 0, 5) : null,
+            'shiftIsSelectable' => $shift
+                ? (bool) ($shift->is_selectable && $shift->is_active && !$shift->is_ramadhan)
+                : false,
+            'ramadhanShiftId' => $employee?->ramadhan_shift_id,
+            'ramadhanShiftName' => $ramadhanShift?->name,
+            'ramadhanShiftCode' => $ramadhanShift?->code,
+            'ramadhanShiftIn' => $ramadhanShift?->shift_in ? substr((string) $ramadhanShift->shift_in, 0, 5) : null,
+            'ramadhanShiftOut' => $ramadhanShift?->shift_out ? substr((string) $ramadhanShift->shift_out, 0, 5) : null,
+            'ramadhanShiftIsSelectable' => $ramadhanShift
+                ? (bool) ($ramadhanShift->is_selectable && $ramadhanShift->is_active && $ramadhanShift->is_ramadhan)
+                : false,
         ];
     }
 }

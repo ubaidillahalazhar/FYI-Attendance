@@ -67,6 +67,10 @@ export const employeeApi = {
   list: () => request('/employees'),
 };
 
+export const shiftApi = {
+  list: () => request('/shifts'),
+};
+
 export const overtimeApi = {
   list: () => request('/overtime-requests'),
   mine: () => request('/me/overtime-requests'),
@@ -258,7 +262,17 @@ export const geofenceApi = {
 export const accountApi = {
   list: () => request('/accounts'),
 
-  create: ({ employeeId, employeeName, email, password, role, employmentType }) =>
+  create: ({
+    employeeId,
+    employeeName,
+    email,
+    password,
+    role,
+    employmentType,
+    department,
+    shiftId,
+    ramadhanShiftId,
+  }) =>
     request('/accounts', {
       method: 'POST',
       body: JSON.stringify({
@@ -268,10 +282,26 @@ export const accountApi = {
         password,
         role,
         employment_type: employmentType ? employmentType : null,
+        department: department ? department : null,
+        shift_id: shiftId ? shiftId : null,
+        ramadhan_shift_id: ramadhanShiftId ? ramadhanShiftId : null,
       }),
     }),
 
-  update: (id, { employeeId, employeeName, email, password, role, employmentType }) =>
+  update: (
+    id,
+    {
+      employeeId,
+      employeeName,
+      email,
+      password,
+      role,
+      employmentType,
+      department,
+      shiftId,
+      ramadhanShiftId,
+    }
+  ) =>
     request(`/accounts/${id}`, {
       method: 'PUT',
       body: JSON.stringify({
@@ -282,6 +312,15 @@ export const accountApi = {
         role,
         ...(employmentType !== undefined
           ? { employment_type: employmentType ? employmentType : null }
+          : {}),
+        ...(department !== undefined
+          ? { department: department ? department : null }
+          : {}),
+        ...(shiftId !== undefined
+          ? { shift_id: shiftId ? shiftId : null }
+          : {}),
+        ...(ramadhanShiftId !== undefined
+          ? { ramadhan_shift_id: ramadhanShiftId ? ramadhanShiftId : null }
           : {}),
       }),
     }),
