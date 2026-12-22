@@ -7,9 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Attendance extends Model
 {
+    use SoftDeletes;
+
     public const LEAVE_REMARKS = ['Izin', 'Sakit', 'Cuti'];
 
     protected $fillable = [
@@ -37,6 +40,8 @@ class Attendance extends Model
         'overtime_end',
         'overtime_minutes',
         'overtime_hours',
+        'deleted_by',
+        'delete_reason',
     ];
 
     protected $casts = [
@@ -69,6 +74,11 @@ class Attendance extends Model
         // Tabel bersifat append-only, sehingga latestOfMany() berdasarkan id paling akurat di PostgreSQL
         return $this->hasOne(AttendanceAdjustment::class, 'attendance_id')
             ->latestOfMany();
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
     }
 
     public function isLeave(): bool

@@ -106,6 +106,41 @@ class AttendanceAdjustmentController extends Controller
         return response()->json(['data' => $logs]);
     }
 
+    /**
+     * Hapus (soft delete) satu record presensi beserta alasan audit HR.
+     * Route: DELETE /api/admin/attendances/{attendance}
+     */
+    public function destroy(Request $request, Attendance $attendance): JsonResponse
+    {
+        Gate::authorize('hr');
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $reason = trim($validated['reason']);
+        if ($reason === '') {
+            throw ValidationException::withMessages([
+                'reason' => ['Alasan penghapusan wajib diisi.'],
+            ]);
+        }
+
+        DB::transaction(function () use ($request, $attendance, $reason) {
+            $locked = Attendance::query()->lockForUpdate()->findOrFail($attendance->id);
+
+            $locked->forceFill([
+                'deleted_by' => (int) $request->user()->id,
+                'delete_reason' => $reason,
+            ])->save();
+
+            $locked->delete();
+        });
+
+        return response()->json([
+            'message' => 'Data presensi berhasil dihapus dan tercatat pada log audit.',
+        ]);
+    }
+
     private function applyAdjustment(
         int $editorId,
         int $employeeId,

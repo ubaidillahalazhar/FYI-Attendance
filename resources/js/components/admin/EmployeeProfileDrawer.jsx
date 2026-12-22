@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { X, Download, Briefcase, Mail, Clock, CalendarDays, Pencil, Plus } from 'lucide-react';
+import { X, Download, Briefcase, Mail, Clock, CalendarDays, Pencil, Plus, Trash2 } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
 
@@ -35,11 +35,12 @@ export default function EmployeeProfileDrawer({
   records,
   onClose,
   onEditRecord,
+  onDeleteRecord,
   onAddAdjustment,
   disableEscape = false,
 }) {
   const closeRef = useRef(null);
-  const showActions = Boolean(onEditRecord);
+  const showActions = Boolean(onEditRecord || onDeleteRecord);
 
   // Move focus into the dialog when it opens or switches employee
   useEffect(() => {
@@ -277,7 +278,7 @@ export default function EmployeeProfileDrawer({
                             <StatusBadge status="Early Out" />
                           )}
                           {isEdited &&
-                            (showActions ? (
+                            (onEditRecord ? (
                               <button
                                 type="button"
                                 onClick={() => onEditRecord(rec)}
@@ -300,16 +301,32 @@ export default function EmployeeProfileDrawer({
                       </td>
                       {showActions && (
                         <td className="whitespace-nowrap px-3.5 py-2.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() => onEditRecord(rec)}
-                            aria-label={`Edit jam presensi tanggal ${rec.date}`}
-                            title="Koreksi jam presensi"
-                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
-                          >
-                            <Pencil className="h-3 w-3" aria-hidden="true" />
-                            <span>Edit</span>
-                          </button>
+                          <div className="flex items-center justify-center gap-1.5">
+                            {onEditRecord && (
+                              <button
+                                type="button"
+                                onClick={() => onEditRecord(rec)}
+                                aria-label={`Edit jam presensi tanggal ${rec.date}`}
+                                title="Koreksi jam presensi"
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
+                              >
+                                <Pencil className="h-3 w-3" aria-hidden="true" />
+                                <span>Edit</span>
+                              </button>
+                            )}
+                            {onDeleteRecord && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteRecord(rec)}
+                                aria-label={`Hapus presensi tanggal ${rec.date}`}
+                                title="Hapus data presensi"
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-red-300 bg-white px-2 text-[11px] font-semibold text-red-700 transition hover:bg-red-50"
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                <span>Hapus</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>

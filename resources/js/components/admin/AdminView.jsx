@@ -13,6 +13,7 @@ import {
 import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
 import EditAttendanceModal from './EditAttendanceModal';
+import DeleteAttendanceModal from './DeleteAttendanceModal';
 import EmployeeProfileDrawer from './EmployeeProfileDrawer';
 import OvertimeApprovals from './OvertimeApprovals';
 import LeaveApprovals from './LeaveApprovals';
@@ -111,9 +112,11 @@ export default function AdminView({
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleType, setPeopleType] = useState('');
   const [editTarget, setEditTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const search = useDeferredValue(searchQuery.trim().toLowerCase());
   const closeDrawer = useCallback(() => setSelectedEmployeeId(null), []);
   const closeEditModal = useCallback(() => setEditTarget(null), []);
+  const closeDeleteModal = useCallback(() => setDeleteTarget(null), []);
 
   const openEditRecord = useCallback(
     (record) => {
@@ -153,6 +156,35 @@ export default function AdminView({
       if (onShowToast) {
         onShowToast(
           message || 'Jam presensi berhasil dikoreksi dan dicatat pada riwayat audit.',
+          'success',
+          5000
+        );
+      }
+    },
+    [onRefreshRecords, onShowToast]
+  );
+
+  const openDeleteRecord = useCallback((record) => setDeleteTarget(record), []);
+
+  const handleRecordDeleted = useCallback(
+    async (_deletedRecord, message) => {
+      setDeleteTarget(null);
+      if (onRefreshRecords) {
+        try {
+          await onRefreshRecords();
+        } catch (err) {
+          if (onShowToast) {
+            onShowToast(
+              `Presensi terhapus, tetapi gagal memuat ulang laporan: ${err.message}`,
+              'error'
+            );
+          }
+          return;
+        }
+      }
+      if (onShowToast) {
+        onShowToast(
+          message || 'Data presensi berhasil dihapus dan tercatat pada log audit.',
           'success',
           5000
         );
@@ -403,6 +435,7 @@ export default function AdminView({
               onSelectEmployee={(empId) => setSelectedEmployeeId(empId)}
               onResetFilters={hasFilters ? resetFilters : null}
               onEditRecord={openEditRecord}
+              onDeleteRecord={openDeleteRecord}
             />
           </>
         )}
@@ -523,14 +556,22 @@ export default function AdminView({
         records={selectedEmployeeRecords}
         onClose={closeDrawer}
         onEditRecord={openEditRecord}
+        onDeleteRecord={openDeleteRecord}
         onAddAdjustment={openCreateAdjustment}
-        disableEscape={Boolean(editTarget)}
+        disableEscape={Boolean(editTarget || deleteTarget)}
       />
 
       <EditAttendanceModal
         target={editTarget}
         onClose={closeEditModal}
         onSaved={handleAdjustmentSaved}
+        onShowToast={onShowToast}
+      />
+
+      <DeleteAttendanceModal
+        target={deleteTarget}
+        onClose={closeDeleteModal}
+        onDeleted={handleRecordDeleted}
         onShowToast={onShowToast}
       />
     </div>

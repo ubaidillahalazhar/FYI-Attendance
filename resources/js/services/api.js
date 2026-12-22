@@ -198,6 +198,12 @@ export const attendanceApi = {
   fetchAdjustments: (attendanceId) =>
     request(`/admin/attendances/${attendanceId}/adjustments`),
 
+  deleteAttendance: (attendanceId, { reason }) =>
+    request(`/admin/attendances/${attendanceId}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ reason }),
+    }),
+
   async clockIn({ latitude, longitude }) {
     return request('/attendance/clock-in', {
       method: 'POST',

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pencil } from 'lucide-react';
+import { Pencil, Trash2 } from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { ATTENDANCE_HEADERS } from '../../utils/exportExcel';
 
@@ -21,8 +21,9 @@ export default function AttendanceTable({
   onSelectEmployee,
   onResetFilters,
   onEditRecord,
+  onDeleteRecord,
 }) {
-  const showActions = Boolean(onEditRecord);
+  const showActions = Boolean(onEditRecord || onDeleteRecord);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -178,7 +179,7 @@ export default function AttendanceTable({
                           <StatusBadge status="Early Out" />
                         )}
                         {isEdited &&
-                          (showActions ? (
+                          (onEditRecord ? (
                             <button
                               type="button"
                               onClick={() => onEditRecord(row)}
@@ -232,16 +233,32 @@ export default function AttendanceTable({
                     </td>
                     {showActions && (
                       <td className="sticky right-0 z-[1] whitespace-nowrap border-l border-l-slate-200 bg-white px-3 py-3 text-center group-hover:bg-accent-50">
-                        <button
-                          type="button"
-                          onClick={() => onEditRecord(row)}
-                          aria-label={`Edit jam presensi ${row.employeeName} tanggal ${row.date}`}
-                          title="Koreksi jam presensi"
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Edit</span>
-                        </button>
+                        <div className="flex items-center justify-center gap-1.5">
+                          {onEditRecord && (
+                            <button
+                              type="button"
+                              onClick={() => onEditRecord(row)}
+                              aria-label={`Edit jam presensi ${row.employeeName} tanggal ${row.date}`}
+                              title="Koreksi jam presensi"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 transition hover:border-accent-600 hover:bg-accent-50 hover:text-accent-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                          {onDeleteRecord && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteRecord(row)}
+                              aria-label={`Hapus presensi ${row.employeeName} tanggal ${row.date}`}
+                              title="Hapus data presensi"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-300 bg-white px-2.5 text-xs font-semibold text-red-700 transition hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Hapus</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

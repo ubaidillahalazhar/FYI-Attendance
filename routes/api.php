@@ -41,10 +41,11 @@ Route::middleware(['auth:sanctum', 'can:hr'])->group(function () {
     Route::get('/admin/attendance-report', [AttendanceController::class, 'adminReport']);
     Route::get('/admin/attendance-report/export', [AttendanceController::class, 'exportCsv']);
 
-    // Attendance Adjustments (HR Koreksi Jam Presensi)
+    // Attendance Adjustments (HR Koreksi & Hapus Presensi)
     Route::post('/admin/attendances/adjust', [AttendanceAdjustmentController::class, 'adjust']);
     Route::patch('/admin/attendances/{attendance}', [AttendanceAdjustmentController::class, 'update']);
     Route::get('/admin/attendances/{attendance}/adjustments', [AttendanceAdjustmentController::class, 'history']);
+    Route::delete('/admin/attendances/{attendance}', [AttendanceAdjustmentController::class, 'destroy']);
 
     // Account Settings CRUD
     Route::get('/accounts', [AccountController::class, 'index']);
