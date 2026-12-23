@@ -9,6 +9,7 @@ import {
   CalendarOff,
   Clock4,
   RotateCcw,
+  Loader2,
 } from 'lucide-react';
 import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
@@ -34,6 +35,17 @@ const pageFromHash = () => {
 
 const inputCls =
   'h-11 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-800 transition-colors duration-200 hover:border-slate-400 focus:border-accent-600 focus:outline-none focus:ring-2 focus:ring-accent-600/20';
+
+const formatDisplayDate = (iso) => {
+  if (!iso) return '';
+  const d = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+};
 
 function KpiCard({ label, value, hint, icon: Icon, tone, className = '' }) {
   return (
@@ -90,7 +102,8 @@ function TypeSelect({ id, value, onChange }) {
   );
 }
 
-const pct = (n, total, label = 'records') => (total ? `${Math.round((n / total) * 100)}% of ${label}` : '—');
+const pct = (n, total, label = 'records') =>
+  total ? `${Math.round((n / total) * 100)}% of ${label}` : '—';
 
 export default function AdminView({
   employees,
@@ -106,8 +119,9 @@ export default function AdminView({
   const [page, setPage] = useState(pageFromHash);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState('');
-  const [selectedMonth, setSelectedMonth] = useState('');
-  const [selectedDate, setSelectedDate] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [exporting, setExporting] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleType, setPeopleType] = useState('');
@@ -117,6 +131,20 @@ export default function AdminView({
   const closeDrawer = useCallback(() => setSelectedEmployeeId(null), []);
   const closeEditModal = useCallback(() => setEditTarget(null), []);
   const closeDeleteModal = useCallback(() => setDeleteTarget(null), []);
+
+  const handleStartDateChange = (val) => {
+    setStartDate(val);
+    if (val && endDate && val > endDate) {
+      setEndDate(val);
+    }
+  };
+
+  const handleEndDateChange = (val) => {
+    setEndDate(val);
+    if (val && startDate && val < startDate) {
+      setStartDate(val);
+    }
+  };
 
   const openEditRecord = useCallback(
     (record) => {
@@ -214,24 +242,32 @@ export default function AdminView({
     [leaveRequests]
   );
 
-  const availableMonths = useMemo(() => {
-    const months = new Set(records.map((r) => r.date.slice(0, 7)));
-    return Array.from(months).sort().reverse();
-  }, [records]);
-
   const filteredRecords = useMemo(
     () =>
-      records.filter(
-        (rec) =>
-          (!search ||
-            rec.employeeName.toLowerCase().includes(search) ||
-            rec.employeeNo.toLowerCase().includes(search)) &&
-          (!selectedType || typeById[rec.employeeId] === selectedType) &&
-          (!selectedMonth || rec.date.startsWith(selectedMonth)) &&
-          (!selectedDate || rec.date === selectedDate)
-      ),
-    [records, search, selectedType, typeById, selectedMonth, selectedDate]
+      records.filter((rec) => {
+        const recDate = String(rec.date || '').slice(0, 10);
+        const matchSearch =
+          !search ||
+          rec.employeeName.toLowerCase().includes(search) ||
+          rec.employeeNo.toLowerCase().includes(search);
+        const matchType = !selectedType || typeById[rec.employeeId] === selectedType;
+        const matchStart = !startDate || (recDate && recDate >= startDate);
+        const matchEnd = !endDate || (recDate && recDate <= endDate);
+        return matchSearch && matchType && matchStart && matchEnd;
+      }),
+    [records, search, selectedType, typeById, startDate, endDate]
   );
+
+  const dateRangeLabel = useMemo(() => {
+    if (startDate && endDate) {
+      return startDate === endDate
+        ? formatDisplayDate(startDate)
+        : `${formatDisplayDate(startDate)} – ${formatDisplayDate(endDate)}`;
+    }
+    if (startDate) return `Mulai ${formatDisplayDate(startDate)}`;
+    if (endDate) return `Sampai ${formatDisplayDate(endDate)}`;
+    return '';
+  }, [startDate, endDate]);
 
   const filteredPeople = useMemo(() => {
     const q = peopleQuery.trim().toLowerCase();
@@ -276,18 +312,46 @@ export default function AdminView({
     };
   }, [filteredRecords]);
 
-  const hasFilters = searchQuery || selectedType || selectedMonth || selectedDate;
+  const hasFilters = Boolean(searchQuery || selectedType || startDate || endDate);
 
-  const handleGlobalExport = () => {
-    const suffix = selectedDate || selectedMonth || 'all-records';
-    exportAttendanceToExcel(filteredRecords, `absensi-report-${suffix}.csv`);
+  const handleGlobalExport = async () => {
+    if (exporting || filteredRecords.length === 0) return;
+    setExporting(true);
+    try {
+      let suffix = 'all-records';
+      if (startDate && endDate) {
+        suffix = startDate === endDate ? startDate : `${startDate}_sd_${endDate}`;
+      } else if (startDate) {
+        suffix = `dari-${startDate}`;
+      } else if (endDate) {
+        suffix = `sampai-${endDate}`;
+      }
+
+      const filterParts = [];
+      if (selectedType) filterParts.push(`Tipe: ${selectedType}`);
+      if (searchQuery.trim()) filterParts.push(`Pencarian: "${searchQuery.trim()}"`);
+
+      await exportAttendanceToExcel(filteredRecords, `absensi-report-${suffix}.xlsx`, {
+        title: 'LAPORAN PRESENSI KARYAWAN (ATTENDANCE REPORT)',
+        sheetName: 'Attendance Report',
+        periodLabel: dateRangeLabel || 'Semua Periode',
+        filterInfo:
+          filterParts.length > 0 ? filterParts.join(' · ') : 'Semua Peserta & Semua Tipe',
+      });
+    } catch (err) {
+      if (onShowToast) {
+        onShowToast(err?.message || 'Gagal mengekspor file Excel.', 'error');
+      }
+    } finally {
+      setExporting(false);
+    }
   };
 
   const resetFilters = () => {
     setSearchQuery('');
     setSelectedType('');
-    setSelectedMonth('');
-    setSelectedDate('');
+    setStartDate('');
+    setEndDate('');
   };
 
   const typeCount = (t) => employees.filter((e) => e.employmentType === t).length;
@@ -313,11 +377,15 @@ export default function AdminView({
               <button
                 type="button"
                 onClick={handleGlobalExport}
-                disabled={filteredRecords.length === 0}
+                disabled={filteredRecords.length === 0 || exporting}
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors duration-200 hover:bg-accent-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                Export to Excel ({filteredRecords.length})
+                {exporting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                {exporting ? 'Exporting...' : `Export to Excel (${filteredRecords.length})`}
               </button>
             </PageHeader>
 
@@ -329,8 +397,8 @@ export default function AdminView({
                   kpis.leaveCount || kpis.absentCount
                     ? `${kpis.workDays} hadir · ${kpis.absentCount} absent`
                     : hasFilters
-                    ? 'Matching current filters'
-                    : 'All loaded records'
+                      ? 'Matching current filters'
+                      : 'All loaded records'
                 }
                 icon={ClipboardList}
                 tone={{ bg: 'bg-brand-50', fg: 'text-brand-700', value: 'text-brand-900' }}
@@ -359,7 +427,9 @@ export default function AdminView({
               <KpiCard
                 label="Izin / Sakit / Cuti"
                 value={kpis.leaveCount}
-                hint={kpis.absentCount ? `${kpis.absentCount} Absent` : pct(kpis.leaveCount, kpis.total)}
+                hint={
+                  kpis.absentCount ? `${kpis.absentCount} Absent` : pct(kpis.leaveCount, kpis.total)
+                }
                 icon={CalendarOff}
                 tone={{ bg: 'bg-sky-50', fg: 'text-sky-600', value: 'text-sky-700' }}
               />
@@ -374,7 +444,7 @@ export default function AdminView({
 
             <div
               role="search"
-              className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+              className="mb-4 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
               <SearchField
                 id="report-search"
@@ -383,51 +453,68 @@ export default function AdminView({
                 onChange={setSearchQuery}
                 placeholder="Cari nama atau nomor peserta..."
               />
-              <TypeSelect id="report-type" value={selectedType} onChange={setSelectedType} />
-              <label htmlFor="report-month" className="sr-only">
-                Bulan
-              </label>
-              <select
-                id="report-month"
-                value={selectedMonth}
-                onChange={(e) => {
-                  setSelectedMonth(e.target.value);
-                  setSelectedDate('');
-                }}
-                className={inputCls}
-              >
-                <option value="">Semua bulan</option>
-                {availableMonths.map((month) => (
-                  <option key={month} value={month}>
-                    {month}
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="report-date" className="sr-only">
-                Tanggal
-              </label>
-              <input
-                id="report-date"
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className={inputCls}
-              />
-              {hasFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 transition-colors duration-200 hover:bg-slate-100"
-                >
-                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                  Reset
-                </button>
-              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <TypeSelect id="report-type" value={selectedType} onChange={setSelectedType} />
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="report-start-date"
+                      className="whitespace-nowrap text-xs font-semibold text-slate-600"
+                    >
+                      Dari
+                    </label>
+                    <input
+                      id="report-start-date"
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => handleStartDateChange(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="report-end-date"
+                      className="whitespace-nowrap text-xs font-semibold text-slate-600"
+                    >
+                      Sampai
+                    </label>
+                    <input
+                      id="report-end-date"
+                      type="date"
+                      value={endDate}
+                      min={startDate || undefined}
+                      onChange={(e) => handleEndDateChange(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
+
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 transition-colors duration-200 hover:bg-slate-100 sm:ml-auto"
+                  >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                    Reset
+                  </button>
+                )}
+              </div>
             </div>
 
             <p className="mb-2.5 text-sm text-slate-600" aria-live="polite">
               Showing <span className="font-semibold text-brand-900">{filteredRecords.length}</span> of{' '}
-              {records.length} records. Click a name to open the 1-month history.
+              {records.length} records
+              {dateRangeLabel && (
+                <>
+                  {' '}
+                  <span className="font-medium text-slate-700">({dateRangeLabel})</span>
+                </>
+              )}
+              . Click a name to open the 1-month history.
             </p>
 
             <AttendanceTable
@@ -463,12 +550,24 @@ export default function AdminView({
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-600">
                   <tr>
-                    <th scope="col" className="px-4 py-3 font-semibold">Peserta</th>
-                    <th scope="col" className="px-4 py-3 font-semibold">Type</th>
-                    <th scope="col" className="px-4 py-3 font-semibold">Position</th>
-                    <th scope="col" className="px-4 py-3 font-semibold">Department</th>
-                    <th scope="col" className="px-4 py-3 font-semibold">Shift</th>
-                    <th scope="col" className="px-4 py-3 font-semibold">Email</th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Peserta
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Type
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Position
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Department
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Shift
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-semibold">
+                      Email
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -558,6 +657,7 @@ export default function AdminView({
         onEditRecord={openEditRecord}
         onDeleteRecord={openDeleteRecord}
         onAddAdjustment={openCreateAdjustment}
+        onShowToast={onShowToast}
         disableEscape={Boolean(editTarget || deleteTarget)}
       />
 

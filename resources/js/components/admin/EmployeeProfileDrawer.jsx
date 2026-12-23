@@ -1,5 +1,16 @@
-import React, { useEffect, useRef } from 'react';
-import { X, Download, Briefcase, Mail, Clock, CalendarDays, Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Download,
+  Briefcase,
+  Mail,
+  Clock,
+  CalendarDays,
+  Pencil,
+  Plus,
+  Trash2,
+  Loader2,
+} from 'lucide-react';
 import StatusBadge from '../common/StatusBadge';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
 
@@ -37,9 +48,11 @@ export default function EmployeeProfileDrawer({
   onEditRecord,
   onDeleteRecord,
   onAddAdjustment,
+  onShowToast,
   disableEscape = false,
 }) {
   const closeRef = useRef(null);
+  const [exporting, setExporting] = useState(false);
   const showActions = Boolean(onEditRecord || onDeleteRecord);
 
   // Move focus into the dialog when it opens or switches employee
@@ -62,17 +75,46 @@ export default function EmployeeProfileDrawer({
   const absentDays = records.filter(isAbsentRecord).length;
   const noClockOutDays = records.filter(isNoClockOutRecord).length;
   const totalWorkingHours = (
-    records.reduce((sum, r) => sum + (isAbsentRecord(r) ? 0 : Number(r.actualWorkingMinute || 0)), 0) / 60
+    records.reduce(
+      (sum, r) => sum + (isAbsentRecord(r) ? 0 : Number(r.actualWorkingMinute || 0)),
+      0
+    ) / 60
   ).toFixed(1);
   const totalOvertimeHours = records
     .reduce((sum, r) => sum + Number(r.overtimeHours || 0), 0)
     .toFixed(2);
-  const lateDays = records.filter((r) => !isAbsentRecord(r) && !isNoClockInRecord(r) && r.minuteIn > 0).length;
+  const lateDays = records.filter(
+    (r) => !isAbsentRecord(r) && !isNoClockInRecord(r) && r.minuteIn > 0
+  ).length;
   const earlyOutDays = records.filter(isEarlyOutRecord).length;
 
-  const handleDownloadIndividualExcel = () => {
-    const safeName = employee.name.toLowerCase().replace(/\s+/g, '-');
-    exportAttendanceToExcel(records, `1-month-attendance-${employee.employeeNo}-${safeName}.csv`);
+  const handleDownloadIndividualExcel = async () => {
+    if (exporting || records.length === 0) return;
+    setExporting(true);
+    try {
+      const safeName = 
+        employee.name
+          .toLowerCase()
+          .trim()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'karyawan';
+
+      await exportAttendanceToExcel(
+        records,
+        `1-month-attendance-${employee.employeeNo}-${safeName}.xlsx`,
+        {
+          title: `RIWAYAT PRESENSI — ${employee.name.toUpperCase()}`,
+          sheetName: employee.employeeNo || 'Riwayat Presensi',
+          employee,
+        }
+      );
+    } catch (err) {
+      if (onShowToast) {
+        onShowToast(err?.message || 'Gagal mengunduh file Excel.', 'error');
+      }
+    } finally {
+      setExporting(false);
+    }
   };
 
   return (
@@ -95,7 +137,9 @@ export default function EmployeeProfileDrawer({
               </div>
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 id="drawer-title" className="text-lg font-bold">{employee.name}</h2>
+                  <h2 id="drawer-title" className="text-lg font-bold">
+                    {employee.name}
+                  </h2>
                   <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs text-accent-300">
                     {employee.employeeNo}
                   </span>
@@ -153,10 +197,15 @@ export default function EmployeeProfileDrawer({
               <button
                 type="button"
                 onClick={handleDownloadIndividualExcel}
-                className="inline-flex items-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-accent-700"
+                disabled={exporting || records.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl bg-accent-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-accent-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Download className="h-4 w-4" />
-                Download as Excel
+                {exporting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                {exporting ? 'Exporting...' : 'Download as Excel'}
               </button>
             </div>
           </div>
@@ -228,16 +277,21 @@ export default function EmployeeProfileDrawer({
                   const earlyOut = isEarlyOutRecord(rec);
                   const isEdited = Boolean(rec.isEdited);
                   const inLabel = rec.actualIn || (absent || noClockIn ? 'No Clock In' : '--:--');
-                  const outLabel = rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
+                  const outLabel =
+                    rec.actualOut || (absent || noClockOut ? 'No Clock Out' : '--:--');
 
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50">
                       <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-medium text-slate-800">
                         {rec.date}
                       </td>
-                      <td className={`whitespace-nowrap px-3.5 py-2.5 font-mono ${absent ? 'text-red-600' : 'text-slate-700'}`}>
+                      <td
+                        className={`whitespace-nowrap px-3.5 py-2.5 font-mono ${absent ? 'text-red-600' : 'text-slate-700'}`}
+                      >
                         <div className="inline-flex items-center gap-1">
-                          <Clock className={`h-3 w-3 ${absent ? 'text-red-400' : 'text-slate-400'}`} />
+                          <Clock
+                            className={`h-3 w-3 ${absent ? 'text-red-400' : 'text-slate-400'}`}
+                          />
                           <span>
                             {inLabel} &rarr; {outLabel}
                           </span>
@@ -257,9 +311,15 @@ export default function EmployeeProfileDrawer({
                               : 'text-emerald-600'
                         }`}
                       >
-                        {absent || noClockIn ? '-' : rec.minuteIn > 0 ? `+${rec.minuteIn}` : rec.minuteIn}
+                        {absent || noClockIn
+                          ? '-'
+                          : rec.minuteIn > 0
+                            ? `+${rec.minuteIn}`
+                            : rec.minuteIn}
                       </td>
-                      <td className={`whitespace-nowrap px-3.5 py-2.5 font-mono ${absent ? 'text-slate-400' : 'text-slate-700'}`}>
+                      <td
+                        className={`whitespace-nowrap px-3.5 py-2.5 font-mono ${absent ? 'text-slate-400' : 'text-slate-700'}`}
+                      >
                         {absent ? '-' : `${rec.actualWorkingMinute}m`}
                       </td>
                       <td className="whitespace-nowrap px-3.5 py-2.5 font-mono font-semibold text-accent-700">
@@ -286,7 +346,9 @@ export default function EmployeeProfileDrawer({
                                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-600/20 transition hover:bg-accent-100"
                               >
                                 <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
-                                <span>Koreksi HR{rec.editCount > 1 ? ` · ${rec.editCount}x` : ''}</span>
+                                <span>
+                                  Koreksi HR{rec.editCount > 1 ? ` · ${rec.editCount}x` : ''}
+                                </span>
                               </button>
                             ) : (
                               <span
@@ -294,7 +356,9 @@ export default function EmployeeProfileDrawer({
                                 className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-accent-50 px-2 py-0.5 text-[10px] font-semibold text-accent-700 ring-1 ring-inset ring-accent-600/20"
                               >
                                 <Pencil className="h-2.5 w-2.5" aria-hidden="true" />
-                                <span>Koreksi HR{rec.editCount > 1 ? ` · ${rec.editCount}x` : ''}</span>
+                                <span>
+                                  Koreksi HR{rec.editCount > 1 ? ` · ${rec.editCount}x` : ''}
+                                </span>
                               </span>
                             ))}
                         </div>

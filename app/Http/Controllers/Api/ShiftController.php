@@ -11,8 +11,9 @@ class ShiftController extends Controller
     public function index(): JsonResponse
     {
         $shifts = Shift::query()
-            ->selectable()
             ->orderBy('is_ramadhan')
+            ->orderByDesc('is_active')
+            ->orderByDesc('is_selectable')
             ->orderBy('code')
             ->get()
             ->map(fn (Shift $shift) => [
@@ -24,6 +25,7 @@ class ShiftController extends Controller
                 'shiftOut' => substr((string) $shift->shift_out, 0, 5),
                 'scheduleMinutes' => (int) $shift->schedule_minutes,
                 'isRamadhan' => (bool) $shift->is_ramadhan,
+                'isSelectable' => (bool) $shift->is_selectable,
                 'isActive' => (bool) $shift->is_active,
             ])
             ->values();

@@ -9,8 +9,10 @@ use App\Models\Employee;
 use App\Services\AttendanceCalculatorService;
 use App\Services\GeofenceService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AttendanceController extends Controller
@@ -21,32 +23,18 @@ class AttendanceController extends Controller
     ) {}
 
     /**
-     * Admin Report with PostgreSQL ILIKE search + month/date filters.
+     * Admin Report with PostgreSQL ILIKE search + employment_type + date-range filters.
      */
     public function adminReport(Request $request): JsonResponse
     {
+        $filters = $this->validateReportFilters($request);
+
         $query = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
             ->withCount('adjustments')
             ->orderByDesc('attendance_date')
             ->orderBy('employee_id');
 
-        if ($search = $request->string('search')->trim()->toString()) {
-            $query->whereHas('employee', function ($q) use ($search) {
-                $q->where('name', 'ILIKE', "%{$search}%")
-                  ->orWhere('employee_no', 'ILIKE', "%{$search}%");
-            });
-        }
-
-        if ($month = $request->string('month')->trim()->toString()) {
-            // PostgreSQL-friendly YYYY-MM filter
-            $start = Carbon::createFromFormat('Y-m', $month)->startOfMonth()->toDateString();
-            $end = Carbon::createFromFormat('Y-m', $month)->endOfMonth()->toDateString();
-            $query->whereBetween('attendance_date', [$start, $end]);
-        }
-
-        if ($date = $request->string('date')->trim()->toString()) {
-            $query->whereDate('attendance_date', $date);
-        }
+        $this->applyReportFilters($query, $filters);
 
         $records = $query->get();
 
@@ -275,25 +263,20 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns including Early Out, Missing Clock & Leave status.
+     * Stream Excel-compatible CSV (UTF-8 BOM) with 22 columns using the same filters as adminReport().
      */
     public function exportCsv(Request $request): StreamedResponse
     {
+        $filters = $this->validateReportFilters($request);
+
         $query = Attendance::with(['employee', 'shift'])
-            ->orderByDesc('attendance_date');
+            ->orderByDesc('attendance_date')
+            ->orderBy('employee_id');
 
-        if ($employeeId = $request->integer('employee_id')) {
-            $query->where('employee_id', $employeeId);
-        }
-
-        if ($month = $request->string('month')->trim()->toString()) {
-            $start = Carbon::createFromFormat('Y-m', $month)->startOfMonth()->toDateString();
-            $end = Carbon::createFromFormat('Y-m', $month)->endOfMonth()->toDateString();
-            $query->whereBetween('attendance_date', [$start, $end]);
-        }
+        $this->applyReportFilters($query, $filters);
 
         $rows = $query->get();
-        $filename = 'absensi-report-' . now()->format('Ymd-His') . '.csv';
+        $filename = $this->buildExportFilename($filters);
 
         return response()->streamDownload(function () use ($rows) {
             $handle = fopen('php://output', 'w');
@@ -345,6 +328,115 @@ class AttendanceController extends Controller
         }, $filename, [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
+    }
+
+    /**
+     * Validate and normalize shared filters for Attendance Report & CSV Export.
+     */
+    private function validateReportFilters(Request $request): array
+    {
+        $normalizeString = static function (mixed $value): mixed {
+            if (!is_string($value)) {
+                return $value === '' ? null : $value;
+            }
+            $trimmed = trim($value);
+            return $trimmed === '' ? null : $trimmed;
+        };
+
+        $rawEmployeeId = $request->input('employee_id');
+        if (is_string($rawEmployeeId)) {
+            $trimmedEmployeeId = trim($rawEmployeeId);
+            $rawEmployeeId = $trimmedEmployeeId === '' ? null : $trimmedEmployeeId;
+        }
+
+        $input = [
+            'employee_id' => $rawEmployeeId,
+            'search' => $normalizeString($request->input('search')),
+            'employment_type' => $normalizeString($request->input('employment_type')),
+            'start_date' => $normalizeString($request->input('start_date')),
+            'end_date' => $normalizeString($request->input('end_date')),
+        ];
+
+        $validated = validator($input, [
+            'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'employment_type' => ['nullable', 'string', 'in:Magang,Outsourcing,Driver'],
+            'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d'],
+        ], [
+            'employee_id.integer' => 'Filter karyawan tidak valid.',
+            'employee_id.exists' => 'Data karyawan tidak ditemukan.',
+            'employment_type.in' => 'Tipe peserta harus Magang, Outsourcing, atau Driver.',
+            'start_date.date_format' => 'Format tanggal mulai harus YYYY-MM-DD.',
+            'end_date.date_format' => 'Format tanggal selesai harus YYYY-MM-DD.',
+        ])->validate();
+
+        if (
+            !empty($validated['start_date'])
+            && !empty($validated['end_date'])
+            && $validated['end_date'] < $validated['start_date']
+        ) {
+            throw ValidationException::withMessages([
+                'end_date' => ['Tanggal selesai tidak boleh sebelum tanggal mulai.'],
+            ]);
+        }
+
+        return $validated;
+    }
+
+    /**
+     * Apply Attendance Report filters identically across JSON report and CSV export.
+     */
+    private function applyReportFilters(Builder $query, array $filters): void
+    {
+        if (!empty($filters['employee_id'])) {
+            $query->where('employee_id', (int) $filters['employee_id']);
+        }
+
+        if (!empty($filters['search']) || !empty($filters['employment_type'])) {
+            $query->whereHas('employee', function ($q) use ($filters) {
+                if (!empty($filters['search'])) {
+                    $search = $filters['search'];
+                    $q->where(function ($sub) use ($search) {
+                        $sub->where('name', 'ILIKE', "%{$search}%")
+                            ->orWhere('employee_no', 'ILIKE', "%{$search}%");
+                    });
+                }
+
+                if (!empty($filters['employment_type'])) {
+                    $q->where('employment_type', $filters['employment_type']);
+                }
+            });
+        }
+
+        if (!empty($filters['start_date'])) {
+            $query->whereDate('attendance_date', '>=', $filters['start_date']);
+        }
+
+        if (!empty($filters['end_date'])) {
+            $query->whereDate('attendance_date', '<=', $filters['end_date']);
+        }
+    }
+
+    /**
+     * Build CSV filename reflecting the active date-range filter.
+     */
+    private function buildExportFilename(array $filters): string
+    {
+        $start = $filters['start_date'] ?? null;
+        $end = $filters['end_date'] ?? null;
+
+        if ($start && $end) {
+            $range = $start === $end ? $start : "{$start}-sd-{$end}";
+        } elseif ($start) {
+            $range = "dari-{$start}";
+        } elseif ($end) {
+            $range = "sampai-{$end}";
+        } else {
+            $range = 'semua-periode';
+        }
+
+        return "absensi-report-{$range}-" . now()->format('Ymd-His') . '.csv';
     }
 
     /**

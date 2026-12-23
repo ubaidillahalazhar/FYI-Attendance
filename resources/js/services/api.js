@@ -148,12 +148,21 @@ export const leaveApi = {
 };
 
 export const attendanceApi = {
-  async fetchAdminReport({ search = '', month = '', date = '' } = {}) {
+  async fetchAdminReport({
+    search = '',
+    startDate = '',
+    endDate = '',
+    month = '',
+    date = '',
+  } = {}) {
     const params = new URLSearchParams();
     if (search) params.append('search', search);
+    if (startDate) params.append('start_date', startDate);
+    if (endDate) params.append('end_date', endDate);
     if (month) params.append('month', month);
     if (date) params.append('date', date);
-    return request(`/admin/attendance-report?${params.toString()}`);
+    const qs = params.toString();
+    return request(`/admin/attendance-report${qs ? `?${qs}` : ''}`);
   },
 
   fetchMyHistory: () => request('/me/attendance'),
