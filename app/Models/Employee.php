@@ -5,7 +5,9 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Employee extends Model
 {
@@ -36,6 +38,36 @@ class Employee extends Model
         return $this->belongsTo(Shift::class, 'ramadhan_shift_id');
     }
 
+    public function shifts(): BelongsToMany
+    {
+        return $this->belongsToMany(Shift::class, 'employee_shifts')
+            ->withPivot(['is_ramadhan', 'sort_order'])
+            ->withTimestamps()
+            ->orderByPivot('is_ramadhan')
+            ->orderByPivot('sort_order')
+            ->orderBy('shifts.code');
+    }
+
+    public function normalShifts(): BelongsToMany
+    {
+        return $this->belongsToMany(Shift::class, 'employee_shifts')
+            ->withPivot(['is_ramadhan', 'sort_order'])
+            ->withTimestamps()
+            ->wherePivot('is_ramadhan', false)
+            ->orderByPivot('sort_order')
+            ->orderBy('shifts.code');
+    }
+
+    public function ramadhanShifts(): BelongsToMany
+    {
+        return $this->belongsToMany(Shift::class, 'employee_shifts')
+            ->withPivot(['is_ramadhan', 'sort_order'])
+            ->withTimestamps()
+            ->wherePivot('is_ramadhan', true)
+            ->orderByPivot('sort_order')
+            ->orderBy('shifts.code');
+    }
+
     public function attendances(): HasMany
     {
         return $this->hasMany(Attendance::class);
@@ -49,6 +81,11 @@ class Employee extends Model
     public function leaveRequests(): HasMany
     {
         return $this->hasMany(LeaveRequest::class);
+    }
+
+    public function user(): HasOne
+    {
+        return $this->hasOne(User::class, 'employee_id')->latestOfMany('id');
     }
 
     public function isDriver(): bool

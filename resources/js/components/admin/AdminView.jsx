@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Download,
@@ -10,6 +10,7 @@ import {
   Clock4,
   RotateCcw,
   Loader2,
+  RefreshCw,
 } from 'lucide-react';
 import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
@@ -23,8 +24,24 @@ import AccountSettings from './AccountSettings';
 import StatusBadge from '../common/StatusBadge';
 import PageHeader from '../common/PageHeader';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
+import { attendanceApi, shiftApi, USE_MOCK } from '../../services/api';
 
 const TYPES = ['Outsourcing', 'Magang', 'Driver'];
+const EMPLOYMENT_TYPES = ['Magang', 'Outsourcing', 'Driver'];
+const DEPARTMENTS = [
+  'Sales',
+  'Engineering',
+  'QC/QA',
+  'Purchasing',
+  'PPIC',
+  'Production',
+  'HRGA',
+  'MR',
+];
+const ROLE_LABELS = {
+  hr: 'HR Administrator',
+  peserta: 'Peserta',
+};
 const LEAVE_STATUSES = new Set(['Izin', 'Sakit', 'Cuti']);
 
 // Deep link: #employees, #overtime, #leaves, ... so refresh and Back keep the section.
@@ -46,6 +63,22 @@ const formatDisplayDate = (iso) => {
     year: 'numeric',
   });
 };
+
+const normalizeShiftName = (name) => String(name || '').trim().toLowerCase();
+
+function getShiftFilterKey(shift) {
+  if (!shift) return '';
+  if (shift.id !== null && shift.id !== undefined && shift.id !== '') {
+    return `id:${shift.id}`;
+  }
+  const normalized = normalizeShiftName(shift.name);
+  return normalized ? `name:${normalized}` : '';
+}
+
+function formatShiftFilterLabel(shift) {
+  const time = shift?.shiftIn && shift?.shiftOut ? ` (${shift.shiftIn}–${shift.shiftOut})` : '';
+  return `${shift?.name || 'Shift'}${time}`;
+}
 
 function KpiCard({ label, value, hint, icon: Icon, tone, className = '' }) {
   return (
@@ -118,19 +151,120 @@ export default function AdminView({
 }) {
   const [page, setPage] = useState(pageFromHash);
   const [searchQuery, setSearchQuery] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
   const [selectedType, setSelectedType] = useState('');
+  const [departmentFilter, setDepartmentFilter] = useState('');
+  const [shiftFilter, setShiftFilter] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+
+  const [shifts, setShifts] = useState({ normal: [], ramadhan: [] });
+  const [shiftLoadError, setShiftLoadError] = useState('');
+  const [shiftRetryTick, setShiftRetryTick] = useState(0);
+
+  const [dateFilteredRecords, setDateFilteredRecords] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState('');
+  const [reportRetryTick, setReportRetryTick] = useState(0);
+  const reportRequestIdRef = useRef(0);
+
   const [exporting, setExporting] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
   const [peopleQuery, setPeopleQuery] = useState('');
   const [peopleType, setPeopleType] = useState('');
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+
   const search = useDeferredValue(searchQuery.trim().toLowerCase());
+  const hasDateFilter = Boolean(startDate || endDate);
+
   const closeDrawer = useCallback(() => setSelectedEmployeeId(null), []);
   const closeEditModal = useCallback(() => setEditTarget(null), []);
   const closeDeleteModal = useCallback(() => setDeleteTarget(null), []);
+
+  // Muat master shift aktif untuk pengelompokan opsi filter Shift (Normal / Ramadhan)
+  useEffect(() => {
+    if (USE_MOCK) return;
+    let active = true;
+
+    shiftApi
+      .list()
+      .then((payload = {}) => {
+        if (!active) return;
+        const list = Array.isArray(payload.data) ? payload.data : [];
+        setShifts({
+          normal: Array.isArray(payload.normal)
+            ? payload.normal
+            : list.filter((s) => !s.isRamadhan),
+          ramadhan: Array.isArray(payload.ramadhan)
+            ? payload.ramadhan
+            : list.filter((s) => s.isRamadhan),
+        });
+        setShiftLoadError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setShiftLoadError(err?.message || 'Gagal memuat master shift aktif.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [shiftRetryTick]);
+
+  // Hybrid: saat rentang tanggal dipilih, tarik data dari backend; jika kosong, pakai records utama
+  useEffect(() => {
+    if (!hasDateFilter) {
+      reportRequestIdRef.current += 1;
+      setDateFilteredRecords(null);
+      setReportLoading(false);
+      setReportError('');
+      return;
+    }
+
+    if (USE_MOCK) {
+      setDateFilteredRecords(null);
+      setReportLoading(false);
+      setReportError('');
+      return;
+    }
+
+    let active = true;
+    const reqId = reportRequestIdRef.current + 1;
+    reportRequestIdRef.current = reqId;
+    setReportLoading(true);
+    setReportError('');
+
+    attendanceApi
+      .fetchAdminReport({ startDate, endDate })
+      .then((res) => {
+        if (!active || reportRequestIdRef.current !== reqId) return;
+        setDateFilteredRecords(Array.isArray(res?.data) ? res.data : []);
+      })
+      .catch((err) => {
+        if (!active || reportRequestIdRef.current !== reqId) return;
+        setDateFilteredRecords([]);
+        setReportError(
+          err?.message || 'Gagal memuat laporan absensi untuk rentang tanggal tersebut.'
+        );
+      })
+      .finally(() => {
+        if (active && reportRequestIdRef.current === reqId) {
+          setReportLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [hasDateFilter, startDate, endDate, records, reportRetryTick]);
+
+  const handleRoleFilterChange = (nextRole) => {
+    setRoleFilter(nextRole);
+    if (nextRole === 'hr') {
+      setSelectedType('');
+    }
+  };
 
   const handleStartDateChange = (val) => {
     setStartDate(val);
@@ -232,9 +366,50 @@ export default function AdminView({
     window.scrollTo({ top: 0 });
   };
 
-  const typeById = useMemo(
-    () => Object.fromEntries(employees.map((e) => [e.id, e.employmentType])),
+  const employeeById = useMemo(
+    () => new Map(employees.map((e) => [String(e.id), e])),
     [employees]
+  );
+
+  const shiftLookup = useMemo(() => {
+    const byId = new Map();
+    const byName = new Map();
+
+    const register = (s) => {
+      const key = getShiftFilterKey(s);
+      if (!key) return;
+      if (s.id !== null && s.id !== undefined && s.id !== '') {
+        byId.set(String(s.id), key);
+      }
+      const normName = normalizeShiftName(s.name);
+      if (normName && !byName.has(normName)) {
+        byName.set(normName, key);
+      }
+    };
+
+    shifts.normal.forEach(register);
+    shifts.ramadhan.forEach(register);
+
+    return { byId, byName };
+  }, [shifts.normal, shifts.ramadhan]);
+
+  const resolveRecordShiftKey = useCallback(
+    (rec) => {
+      if (rec.shiftId !== null && rec.shiftId !== undefined && rec.shiftId !== '') {
+        const hit = shiftLookup.byId.get(String(rec.shiftId));
+        if (hit) return hit;
+        return `id:${rec.shiftId}`;
+      }
+
+      const normName = normalizeShiftName(rec.shiftName);
+      if (!normName) return '';
+
+      const hitByName = shiftLookup.byName.get(normName);
+      if (hitByName) return hitByName;
+
+      return `name:${normName}`;
+    },
+    [shiftLookup]
   );
 
   const pendingLeavesCount = useMemo(
@@ -242,20 +417,126 @@ export default function AdminView({
     [leaveRequests]
   );
 
-  const filteredRecords = useMemo(
-    () =>
-      records.filter((rec) => {
+  const baseReportRecords = useMemo(() => {
+    if (!hasDateFilter) return records;
+    if (USE_MOCK) {
+      return records.filter((rec) => {
         const recDate = String(rec.date || '').slice(0, 10);
-        const matchSearch =
-          !search ||
-          rec.employeeName.toLowerCase().includes(search) ||
-          rec.employeeNo.toLowerCase().includes(search);
-        const matchType = !selectedType || typeById[rec.employeeId] === selectedType;
         const matchStart = !startDate || (recDate && recDate >= startDate);
         const matchEnd = !endDate || (recDate && recDate <= endDate);
-        return matchSearch && matchType && matchStart && matchEnd;
+        return matchStart && matchEnd;
+      });
+    }
+    return dateFilteredRecords ?? [];
+  }, [hasDateFilter, records, dateFilteredRecords, startDate, endDate]);
+
+  const enrichedRecords = useMemo(
+    () =>
+      baseReportRecords.map((rec) => {
+        const emp = employeeById.get(String(rec.employeeId)) || null;
+        const rawRole = rec.role || emp?.role || '';
+        const role = rawRole ? String(rawRole).trim().toLowerCase() : '';
+        const employmentType =
+          role === 'hr' ? '' : String(rec.employmentType || emp?.employmentType || '').trim();
+        const department = String(rec.department || emp?.department || '').trim();
+        const email = String(rec.email || emp?.email || '').trim();
+        const position = String(rec.position || emp?.position || '').trim();
+        const shiftKey = resolveRecordShiftKey(rec);
+
+        return {
+          rec,
+          role,
+          employmentType,
+          department,
+          email,
+          position,
+          shiftKey,
+        };
       }),
-    [records, search, selectedType, typeById, startDate, endDate]
+    [baseReportRecords, employeeById, resolveRecordShiftKey]
+  );
+
+  const hasUnlinkedRole = useMemo(
+    () => enrichedRecords.some((item) => !item.role),
+    [enrichedRecords]
+  );
+
+  const employmentTypeOptions = useMemo(() => {
+    const list = [...EMPLOYMENT_TYPES];
+    const existing = new Set(list);
+
+    for (const item of enrichedRecords) {
+      if (item.role === 'hr') continue;
+      if (item.employmentType && !existing.has(item.employmentType)) {
+        existing.add(item.employmentType);
+        list.push(item.employmentType);
+      }
+    }
+
+    return list;
+  }, [enrichedRecords]);
+
+  const { shiftFilterGroups, shiftLabelMap } = useMemo(() => {
+    const labelMap = new Map([['__none__', 'Belum ada shift']]);
+
+    const normal = shifts.normal.map((s) => {
+      const value = getShiftFilterKey(s);
+      const label = formatShiftFilterLabel(s);
+      labelMap.set(value, label);
+      return { value, label };
+    });
+
+    const ramadhan = shifts.ramadhan.map((s) => {
+      const value = getShiftFilterKey(s);
+      const label = formatShiftFilterLabel(s);
+      labelMap.set(value, label);
+      return { value, label };
+    });
+
+    return {
+      shiftFilterGroups: { normal, ramadhan },
+      shiftLabelMap: labelMap,
+    };
+  }, [shifts.normal, shifts.ramadhan]);
+
+  const filteredRecords = useMemo(
+    () =>
+      enrichedRecords
+        .filter(({ rec, role, employmentType, department, email, position, shiftKey }) => {
+          const matchSearch =
+            !search ||
+            (rec.employeeName || '').toLowerCase().includes(search) ||
+            (rec.employeeNo || '').toLowerCase().includes(search) ||
+            email.toLowerCase().includes(search) ||
+            position.toLowerCase().includes(search) ||
+            department.toLowerCase().includes(search) ||
+            employmentType.toLowerCase().includes(search) ||
+            (rec.shiftName || '').toLowerCase().includes(search);
+
+          const matchRole =
+            !roleFilter || (roleFilter === '__none__' ? !role : role === roleFilter);
+
+          const matchType =
+            !selectedType ||
+            roleFilter === 'hr' ||
+            (selectedType === '__none__'
+              ? role !== 'hr' && !employmentType
+              : role !== 'hr' && employmentType === selectedType);
+
+          const matchDepartment =
+            !departmentFilter ||
+            (departmentFilter === '__none__'
+              ? !department
+              : department === departmentFilter);
+
+          const matchShift =
+            !shiftFilter ||
+            (shiftFilter === '__none__' ? !shiftKey : shiftKey === shiftFilter);
+
+          return matchSearch && matchRole && matchType && matchDepartment && matchShift;
+        })
+        .map((item) => item.rec),
+    [enrichedRecords, search, roleFilter, selectedType, departmentFilter, shiftFilter]
   );
 
   const dateRangeLabel = useMemo(() => {
@@ -312,10 +593,18 @@ export default function AdminView({
     };
   }, [filteredRecords]);
 
-  const hasFilters = Boolean(searchQuery || selectedType || startDate || endDate);
+  const hasFilters = Boolean(
+    searchQuery.trim() ||
+      roleFilter ||
+      selectedType ||
+      departmentFilter ||
+      shiftFilter ||
+      startDate ||
+      endDate
+  );
 
   const handleGlobalExport = async () => {
-    if (exporting || filteredRecords.length === 0) return;
+    if (exporting || reportLoading || filteredRecords.length === 0) return;
     setExporting(true);
     try {
       let suffix = 'all-records';
@@ -328,15 +617,34 @@ export default function AdminView({
       }
 
       const filterParts = [];
-      if (selectedType) filterParts.push(`Tipe: ${selectedType}`);
-      if (searchQuery.trim()) filterParts.push(`Pencarian: "${searchQuery.trim()}"`);
+      if (roleFilter) {
+        filterParts.push(
+          `Role: ${roleFilter === '__none__' ? 'Belum terhubung akun' : ROLE_LABELS[roleFilter] || roleFilter}`
+        );
+      }
+      if (selectedType && roleFilter !== 'hr') {
+        filterParts.push(`Tipe: ${selectedType === '__none__' ? 'Belum diatur' : selectedType}`);
+      }
+      if (departmentFilter) {
+        filterParts.push(
+          `Dept: ${departmentFilter === '__none__' ? 'Belum dipilih' : departmentFilter}`
+        );
+      }
+      if (shiftFilter) {
+        filterParts.push(`Shift: ${shiftLabelMap.get(shiftFilter) || shiftFilter}`);
+      }
+      if (searchQuery.trim()) {
+        filterParts.push(`Pencarian: "${searchQuery.trim()}"`);
+      }
 
       await exportAttendanceToExcel(filteredRecords, `absensi-report-${suffix}.xlsx`, {
         title: 'LAPORAN PRESENSI KARYAWAN (ATTENDANCE REPORT)',
         sheetName: 'Attendance Report',
         periodLabel: dateRangeLabel || 'Semua Periode',
         filterInfo:
-          filterParts.length > 0 ? filterParts.join(' · ') : 'Semua Peserta & Semua Tipe',
+          filterParts.length > 0
+            ? filterParts.join(' · ')
+            : 'Semua Role, Tipe, Department & Shift',
       });
     } catch (err) {
       if (onShowToast) {
@@ -349,9 +657,13 @@ export default function AdminView({
 
   const resetFilters = () => {
     setSearchQuery('');
+    setRoleFilter('');
     setSelectedType('');
+    setDepartmentFilter('');
+    setShiftFilter('');
     setStartDate('');
     setEndDate('');
+    setReportError('');
   };
 
   const typeCount = (t) => employees.filter((e) => e.employmentType === t).length;
@@ -377,7 +689,7 @@ export default function AdminView({
               <button
                 type="button"
                 onClick={handleGlobalExport}
-                disabled={filteredRecords.length === 0 || exporting}
+                disabled={filteredRecords.length === 0 || exporting || reportLoading}
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white shadow-sm transition-colors duration-200 hover:bg-accent-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {exporting ? (
@@ -388,6 +700,34 @@ export default function AdminView({
                 {exporting ? 'Exporting...' : `Export to Excel (${filteredRecords.length})`}
               </button>
             </PageHeader>
+
+            {reportError && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                <span>{reportError}</span>
+                <button
+                  type="button"
+                  onClick={() => setReportRetryTick((t) => t + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Muat Ulang
+                </button>
+              </div>
+            )}
+
+            {shiftLoadError && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+                <span>Daftar master shift aktif gagal dimuat ({shiftLoadError}). Silakan klik Muat Ulang.</span>
+                <button
+                  type="button"
+                  onClick={() => setShiftRetryTick((t) => t + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Muat Ulang
+                </button>
+              </div>
+            )}
 
             <div className="mb-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
               <KpiCard
@@ -446,68 +786,193 @@ export default function AdminView({
               role="search"
               className="mb-4 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
+              {/* Baris 1: Search full width */}
               <SearchField
                 id="report-search"
-                label="Cari nama atau nomor peserta"
+                label="Cari nama, nomor peserta, email, posisi, department, atau shift"
                 value={searchQuery}
                 onChange={setSearchQuery}
-                placeholder="Cari nama atau nomor peserta..."
+                placeholder="Cari nama, nomor peserta, email, posisi, department, atau shift..."
               />
 
-              <div className="flex flex-wrap items-center gap-3">
-                <TypeSelect id="report-type" value={selectedType} onChange={setSelectedType} />
-
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor="report-start-date"
-                      className="whitespace-nowrap text-xs font-semibold text-slate-600"
-                    >
-                      Dari
-                    </label>
-                    <input
-                      id="report-start-date"
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => handleStartDateChange(e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <label
-                      htmlFor="report-end-date"
-                      className="whitespace-nowrap text-xs font-semibold text-slate-600"
-                    >
-                      Sampai
-                    </label>
-                    <input
-                      id="report-end-date"
-                      type="date"
-                      value={endDate}
-                      min={startDate || undefined}
-                      onChange={(e) => handleEndDateChange(e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
+              {/* Baris 2: 4 Filter (Role, Tipe Peserta, Department, Shift) */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="report-role"
+                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                  >
+                    Role
+                  </label>
+                  <select
+                    id="report-role"
+                    value={roleFilter}
+                    onChange={(e) => handleRoleFilterChange(e.target.value)}
+                    className={`${inputCls} w-full`}
+                  >
+                    <option value="">Semua role</option>
+                    <option value="hr">HR Administrator</option>
+                    <option value="peserta">Peserta</option>
+                    {hasUnlinkedRole && (
+                      <option value="__none__">Belum terhubung akun</option>
+                    )}
+                  </select>
                 </div>
 
-                {hasFilters && (
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-300 px-3 text-sm font-semibold text-slate-700 transition-colors duration-200 hover:bg-slate-100 sm:ml-auto"
+                <div>
+                  <label
+                    htmlFor="report-type"
+                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
-                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    Reset
-                  </button>
+                    Tipe Peserta
+                  </label>
+                  <select
+                    id="report-type"
+                    value={roleFilter === 'hr' ? '' : selectedType}
+                    onChange={(e) => setSelectedType(e.target.value)}
+                    disabled={roleFilter === 'hr'}
+                    className={`${inputCls} w-full disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:border-slate-300`}
+                  >
+                    <option value="">
+                      {roleFilter === 'hr' ? 'Tidak berlaku (HR)' : 'Semua tipe peserta'}
+                    </option>
+                    {roleFilter !== 'hr' && (
+                      <>
+                        {employmentTypeOptions.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                        <option value="__none__">Belum diatur</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="report-department"
+                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                  >
+                    Department
+                  </label>
+                  <select
+                    id="report-department"
+                    value={departmentFilter}
+                    onChange={(e) => setDepartmentFilter(e.target.value)}
+                    className={`${inputCls} w-full`}
+                  >
+                    <option value="">Semua department</option>
+                    <optgroup label="Departemen Standar">
+                      {DEPARTMENTS.map((dept) => (
+                        <option key={dept} value={dept}>
+                          {dept}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Status">
+                      <option value="__none__">Belum dipilih</option>
+                    </optgroup>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="report-shift"
+                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                  >
+                    Shift
+                  </label>
+                  <select
+                    id="report-shift"
+                    value={shiftFilter}
+                    onChange={(e) => setShiftFilter(e.target.value)}
+                    className={`${inputCls} w-full`}
+                  >
+                    <option value="">Semua shift</option>
+                    {shiftFilterGroups.normal.length > 0 && (
+                      <optgroup label="Shift Normal">
+                        {shiftFilterGroups.normal.map((item) => (
+                          <option key={item.value} value={item.value}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {shiftFilterGroups.ramadhan.length > 0 && (
+                      <optgroup label="Shift Ramadhan">
+                        {shiftFilterGroups.ramadhan.map((item) => (
+                          <option key={item.value} value={item.value}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup label="Status">
+                      <option value="__none__">Belum ada shift</option>
+                    </optgroup>
+                  </select>
+                </div>
+              </div>
+
+              {/* Baris 3: Rentang Tanggal (backend) + Tombol Reset */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="report-start-date"
+                    className="whitespace-nowrap text-xs font-semibold text-slate-600"
+                  >
+                    Dari
+                  </label>
+                  <input
+                    id="report-start-date"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="report-end-date"
+                    className="whitespace-nowrap text-xs font-semibold text-slate-600"
+                  >
+                    Sampai
+                  </label>
+                  <input
+                    id="report-end-date"
+                    type="date"
+                    value={endDate}
+                    min={startDate || undefined}
+                    onChange={(e) => handleEndDateChange(e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+
+                {reportLoading && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-700">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    Memuat data tanggal...
+                  </span>
                 )}
+
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  disabled={!hasFilters}
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors duration-200 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 sm:ml-auto"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  Reset
+                </button>
               </div>
             </div>
 
             <p className="mb-2.5 text-sm text-slate-600" aria-live="polite">
-              Showing <span className="font-semibold text-brand-900">{filteredRecords.length}</span> of{' '}
-              {records.length} records
+              Showing{' '}
+              <span className="font-semibold text-brand-900">{filteredRecords.length}</span> of{' '}
+              {baseReportRecords.length} records
               {dateRangeLabel && (
                 <>
                   {' '}

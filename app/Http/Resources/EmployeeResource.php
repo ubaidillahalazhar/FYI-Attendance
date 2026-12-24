@@ -15,6 +15,7 @@ class EmployeeResource extends JsonResource
             'employeeNo' => $this->employee_no,
             'name' => $this->name,
             'email' => $this->email,
+            'role' => $this->whenLoaded('user', fn () => $this->user?->role),
             'position' => $this->position,
             'department' => $this->department,
             'employmentType' => $this->employment_type,

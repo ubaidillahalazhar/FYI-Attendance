@@ -29,7 +29,7 @@ class AttendanceController extends Controller
     {
         $filters = $this->validateReportFilters($request);
 
-        $query = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+        $query = Attendance::with(['employee.user', 'shift', 'latestAdjustment.editor:id,name'])
             ->withCount('adjustments')
             ->orderByDesc('attendance_date')
             ->orderBy('employee_id');
@@ -49,7 +49,7 @@ class AttendanceController extends Controller
     public function employeeMonthlyHistory(Request $request, Employee $employee): JsonResponse
     {
         $query = $employee->attendances()
-            ->with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+            ->with(['employee.user', 'shift', 'latestAdjustment.editor:id,name'])
             ->withCount('adjustments')
             ->orderByDesc('attendance_date');
 
@@ -156,7 +156,7 @@ class AttendanceController extends Controller
         $attendance->load(['employee', 'shift']);
         $attendance->syncOvertime(); // overtime approved before the row existed
 
-        $freshAttendance = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+        $freshAttendance = Attendance::with(['employee.user', 'shift', 'latestAdjustment.editor:id,name'])
             ->withCount('adjustments')
             ->findOrFail($attendance->id);
 
@@ -251,7 +251,7 @@ class AttendanceController extends Controller
             ...$metrics,
         ]);
 
-        $freshAttendance = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+        $freshAttendance = Attendance::with(['employee.user', 'shift', 'latestAdjustment.editor:id,name'])
             ->withCount('adjustments')
             ->findOrFail($attendance->id);
 

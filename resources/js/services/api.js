@@ -5,6 +5,11 @@ export const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'true') === 'true';
 const TOKEN_KEY = 'geoattend_token';
 const getToken = () => localStorage.getItem(TOKEN_KEY);
 
+function normalizeShiftIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return null;
+  return ids.map(Number);
+}
+
 async function request(endpoint, options = {}) {
   const token = getToken();
   const { headers: customHeaders = {}, body, ...restOptions } = options;
@@ -280,7 +285,9 @@ export const accountApi = {
     employmentType,
     department,
     shiftId,
+    shiftIds,
     ramadhanShiftId,
+    ramadhanShiftIds,
   }) =>
     request('/accounts', {
       method: 'POST',
@@ -293,7 +300,9 @@ export const accountApi = {
         employment_type: employmentType ? employmentType : null,
         department: department ? department : null,
         shift_id: shiftId ? shiftId : null,
+        shift_ids: normalizeShiftIds(shiftIds),
         ramadhan_shift_id: ramadhanShiftId ? ramadhanShiftId : null,
+        ramadhan_shift_ids: normalizeShiftIds(ramadhanShiftIds),
       }),
     }),
 
@@ -308,7 +317,9 @@ export const accountApi = {
       employmentType,
       department,
       shiftId,
+      shiftIds,
       ramadhanShiftId,
+      ramadhanShiftIds,
     }
   ) =>
     request(`/accounts/${id}`, {
@@ -328,8 +339,14 @@ export const accountApi = {
         ...(shiftId !== undefined
           ? { shift_id: shiftId ? shiftId : null }
           : {}),
+        ...(shiftIds !== undefined
+          ? { shift_ids: normalizeShiftIds(shiftIds) }
+          : {}),
         ...(ramadhanShiftId !== undefined
           ? { ramadhan_shift_id: ramadhanShiftId ? ramadhanShiftId : null }
+          : {}),
+        ...(ramadhanShiftIds !== undefined
+          ? { ramadhan_shift_ids: normalizeShiftIds(ramadhanShiftIds) }
           : {}),
       }),
     }),

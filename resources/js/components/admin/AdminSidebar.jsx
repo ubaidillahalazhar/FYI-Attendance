@@ -17,7 +17,7 @@ export const HR_NAV_ITEMS = [
   { id: 'employees', label: 'Peserta Directory', icon: Users },
   { id: 'overtime', label: 'Overtime Approvals', icon: Clock },
   { id: 'leaves', label: 'Leave Approvals', icon: CalendarOff },
-  { id: 'geofence', label: 'Geofence Zonenenak', icon: MapPin },
+  { id: 'geofence', label: 'Geofence Zone', icon: MapPin },
 ];
 
 export const ACCOUNT_NAV_ITEMS = [

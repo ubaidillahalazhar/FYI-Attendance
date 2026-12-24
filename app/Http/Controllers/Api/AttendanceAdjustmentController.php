@@ -266,7 +266,7 @@ class AttendanceAdjustmentController extends Controller
             return $attendance->id;
         });
 
-        $freshAttendance = Attendance::with(['employee', 'shift', 'latestAdjustment.editor:id,name'])
+        $freshAttendance = Attendance::with(['employee.user', 'shift', 'latestAdjustment.editor:id,name'])
             ->withCount('adjustments')
             ->findOrFail($attendanceId);
 
