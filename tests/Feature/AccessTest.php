@@ -91,6 +91,16 @@ class AccessTest extends TestCase
         $this->getJson('/api/employees')->assertForbidden();
     }
 
+    public function test_hr_employee_directory_includes_account_role(): void
+    {
+        $this->peserta();
+        Sanctum::actingAs($this->hr());
+
+        $this->getJson('/api/employees')
+            ->assertOk()
+            ->assertJsonPath('data.0.role', 'peserta');
+    }
+
     public function test_hr_can_open_admin_report(): void
     {
         Sanctum::actingAs($this->hr());

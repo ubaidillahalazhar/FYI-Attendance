@@ -12,7 +12,7 @@ class EmployeeController extends Controller
     public function index(): AnonymousResourceCollection
     {
         return EmployeeResource::collection(
-            Employee::with(['shift', 'ramadhanShift', 'normalShifts', 'ramadhanShifts'])
+            Employee::with(['user', 'shift', 'ramadhanShift', 'normalShifts', 'ramadhanShifts'])
                 ->orderBy('employee_no')
                 ->get()
         );

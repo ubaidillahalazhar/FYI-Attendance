@@ -503,7 +503,7 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
                           <span className="font-medium text-emerald-700">
                             {formatFileSize(compressionInfo.compressedSize)}
                           </span>{' '}
-                          (berhasil diunggah)
+                          (siap diunggah)
                         </>
                       ) : (
                         formatFileSize(attachment.size)
