@@ -11,6 +11,10 @@ import {
   RotateCcw,
   Loader2,
   RefreshCw,
+  ChevronDown,
+  Check,
+  X,
+  ShieldCheck,
 } from 'lucide-react';
 import AdminSidebar, { NAV_ITEMS } from './AdminSidebar';
 import AttendanceTable from './AttendanceTable';
@@ -26,7 +30,6 @@ import PageHeader from '../common/PageHeader';
 import { exportAttendanceToExcel } from '../../utils/exportExcel';
 import { attendanceApi, shiftApi, USE_MOCK } from '../../services/api';
 
-const TYPES = ['Outsourcing', 'Magang', 'Driver'];
 const EMPLOYMENT_TYPES = ['Magang', 'Outsourcing', 'Driver'];
 const DEPARTMENTS = [
   'Sales',
@@ -80,6 +83,70 @@ function formatShiftFilterLabel(shift) {
   return `${shift?.name || 'Shift'}${time}`;
 }
 
+function getShiftObjectEntries(entity, category) {
+  if (!entity) return { objects: [], rawIds: [] };
+  const objKey = category === 'normal' ? 'normalShifts' : 'ramadhanShifts';
+  const arrayKey = category === 'normal' ? 'normalShiftIds' : 'ramadhanShiftIds';
+  const idKey = category === 'normal' ? 'shiftId' : 'ramadhanShiftId';
+  const nameKey = category === 'normal' ? 'shiftName' : 'ramadhanShiftName';
+  const codeKey = category === 'normal' ? 'shiftCode' : 'ramadhanShiftCode';
+
+  if (Array.isArray(entity[objKey]) && entity[objKey].length > 0) {
+    return { objects: entity[objKey], rawIds: [] };
+  }
+  if (Array.isArray(entity[arrayKey]) && entity[arrayKey].length > 0) {
+    return { objects: [], rawIds: entity[arrayKey].map(String) };
+  }
+  if (entity[idKey] !== null && entity[idKey] !== undefined && entity[idKey] !== '') {
+    return {
+      objects: [
+        {
+          id: entity[idKey],
+          name: entity[nameKey] || '',
+          code: entity[codeKey] || '',
+        },
+      ],
+      rawIds: [],
+    };
+  }
+  if (entity[nameKey]) {
+    return {
+      objects: [
+        {
+          id: null,
+          name: entity[nameKey],
+          code: entity[codeKey] || '',
+        },
+      ],
+      rawIds: [],
+    };
+  }
+  return { objects: [], rawIds: [] };
+}
+
+function RoleBadge({ role }) {
+  const normalized = String(role || '').trim().toLowerCase();
+  if (!normalized) {
+    return <span className="text-xs italic text-slate-400">Belum terhubung</span>;
+  }
+
+  const tone =
+    normalized === 'hr'
+      ? 'bg-brand-50 text-brand-800'
+      : normalized === 'peserta'
+        ? 'bg-accent-50 text-accent-700'
+        : 'bg-slate-100 text-slate-700';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${tone}`}
+    >
+      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+      {ROLE_LABELS[normalized] || role}
+    </span>
+  );
+}
+
 function KpiCard({ label, value, hint, icon: Icon, tone, className = '' }) {
   return (
     <div className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ${className}`}>
@@ -117,21 +184,311 @@ function SearchField({ id, label, value, onChange, placeholder }) {
   );
 }
 
-function TypeSelect({ id, value, onChange }) {
+function ShiftFilterCombobox({
+  id,
+  label,
+  groups = [],
+  selectedValues = [],
+  onChange,
+  placeholder = 'Semua shift',
+  loading = false,
+  loadError = '',
+  onRetry,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const containerRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  const allOptions = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+  const selectedSet = useMemo(() => new Set(selectedValues), [selectedValues]);
+
+  const selectedItems = useMemo(
+    () =>
+      selectedValues
+        .map((val) => allOptions.find((opt) => opt.value === val))
+        .filter(Boolean),
+    [selectedValues, allOptions]
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return groups.filter((group) => group.items.length > 0);
+    return groups
+      .map((group) => ({
+        ...group,
+        items: group.items.filter((item) =>
+          `${item.name || ''} ${item.code || ''} ${item.shiftIn || ''} ${item.shiftOut || ''} ${item.hint || ''} ${group.label || ''}`
+            .toLowerCase()
+            .includes(q)
+        ),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [groups, query]);
+
+  const totalFilteredOptions = useMemo(
+    () => filteredGroups.reduce((acc, group) => acc + group.items.length, 0),
+    [filteredGroups]
+  );
+
+  const count = selectedValues.length;
+
+  useEffect(() => {
+    if (!open) return;
+    const handleOutsideClick = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setOpen(false);
+        setQuery('');
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [open]);
+
+  const toggleOption = (val) => {
+    if (selectedSet.has(val)) {
+      onChange(selectedValues.filter((item) => item !== val));
+      return;
+    }
+    onChange([...selectedValues, val]);
+  };
+
+  const removeOption = (e, val) => {
+    e.stopPropagation();
+    onChange(selectedValues.filter((item) => item !== val));
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      setQuery('');
+    }
+  };
+
+  const triggerBorder = open
+    ? 'border-accent-600 ring-2 ring-accent-600/20'
+    : count > 0
+      ? 'border-accent-400 hover:border-accent-500'
+      : 'border-slate-300 hover:border-slate-400';
+
   return (
-    <>
-      <label htmlFor={id} className="sr-only">
-        Tipe peserta
-      </label>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={inputCls}>
-        <option value="">Semua tipe</option>
-        {TYPES.map((t) => (
-          <option key={t} value={t}>
-            {t}
-          </option>
-        ))}
-      </select>
-    </>
+    <div ref={containerRef} onKeyDown={handleKeyDown} className="relative">
+      <div className="mb-1 flex h-4 items-center justify-between gap-2">
+        <label
+          htmlFor={id}
+          className="text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+        >
+          {label}
+        </label>
+        {count > 0 && (
+          <span className="rounded-md bg-accent-100 px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums text-accent-800">
+            {count} dipilih
+          </span>
+        )}
+      </div>
+
+      <button
+        id={id}
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 py-1.5 text-left text-sm transition-colors duration-200 focus:outline-none ${triggerBorder}`}
+      >
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {selectedItems.length === 0 ? (
+            <span className="truncate text-slate-800">{placeholder}</span>
+          ) : (
+            selectedItems.map((item) => (
+              <span
+                key={item.value}
+                title={item.label}
+                className="inline-flex max-w-full items-center gap-1 rounded-lg border border-accent-200 bg-accent-50 px-2 py-0.5 text-xs font-semibold text-accent-800"
+              >
+                <span className="truncate">{item.name}</span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Hapus filter ${item.name}`}
+                  onClick={(e) => removeOption(e, item.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      removeOption(e, item.value);
+                    }
+                  }}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-accent-600 hover:bg-accent-200/70 hover:text-accent-900"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </span>
+            ))
+          )}
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180 text-accent-600' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-full z-30 mt-1.5 w-full min-w-[260px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl sm:w-[320px]">
+          <div className="border-b border-slate-100 p-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Cari nama, kode, atau jam shift..."
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-slate-800 focus:border-accent-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-accent-500/20"
+              />
+            </div>
+          </div>
+
+          {!loading && loadError && (
+            <div className="flex items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+              <span className="min-w-0 truncate">Gagal memuat shift: {loadError}</span>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-0.5 font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  Muat Ulang
+                </button>
+              )}
+            </div>
+          )}
+
+          <ul role="listbox" aria-multiselectable="true" className="max-h-64 overflow-y-auto">
+            {loading ? (
+              <li className="px-3 py-4 text-center text-xs text-slate-500">
+                Memuat daftar shift...
+              </li>
+            ) : totalFilteredOptions === 0 ? (
+              <li className="space-y-2 px-3 py-4 text-center text-xs text-slate-500">
+                <p>
+                  {allOptions.length === 0
+                    ? 'Belum ada master shift aktif di server.'
+                    : 'Tidak ada shift yang cocok dengan pencarian.'}
+                </p>
+                {allOptions.length === 0 && onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Muat Ulang
+                  </button>
+                )}
+              </li>
+            ) : (
+              filteredGroups.map((group) => (
+                <li key={group.label} role="presentation">
+                  <div className="sticky top-0 z-10 border-y border-slate-100 bg-slate-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 first:border-t-0">
+                    {group.label}
+                  </div>
+                  <ul role="group" aria-label={group.label} className="divide-y divide-slate-100">
+                    {group.items.map((item) => {
+                      const isSelected = selectedSet.has(item.value);
+                      return (
+                        <li key={item.value}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => toggleOption(item.value)}
+                            className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-xs transition-colors ${
+                              isSelected
+                                ? 'bg-accent-50/70 text-brand-900'
+                                : 'text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                                isSelected
+                                  ? 'border-accent-600 bg-accent-600 text-white'
+                                  : 'border-slate-300 bg-white'
+                              }`}
+                            >
+                              {isSelected && (
+                                <Check className="h-3 w-3 stroke-[3]" aria-hidden="true" />
+                              )}
+                            </span>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-semibold text-slate-800">{item.name}</span>
+                                {item.code && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                                    {item.code}
+                                  </span>
+                                )}
+                              </div>
+                              {item.shiftIn && item.shiftOut ? (
+                                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                  {item.shiftIn}–{item.shiftOut}
+                                </div>
+                              ) : (
+                                item.hint && (
+                                  <div className="mt-0.5 text-[11px] text-slate-400">
+                                    {item.hint}
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              ))
+            )}
+          </ul>
+
+          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-3 py-2 text-[11px] text-slate-600">
+            <span>{count > 0 ? `${count} shift dipilih.` : 'Semua shift ditampilkan.'}</span>
+            <div className="flex items-center gap-2.5">
+              {count > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChange([])}
+                  className="font-semibold text-red-600 hover:text-red-700"
+                >
+                  Reset
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setQuery('');
+                }}
+                className="font-semibold text-accent-700 hover:text-accent-800"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -154,11 +511,12 @@ export default function AdminView({
   const [roleFilter, setRoleFilter] = useState('');
   const [selectedType, setSelectedType] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('');
-  const [shiftFilter, setShiftFilter] = useState('');
+  const [shiftFilters, setShiftFilters] = useState([]);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
   const [shifts, setShifts] = useState({ normal: [], ramadhan: [] });
+  const [shiftLoading, setShiftLoading] = useState(!USE_MOCK);
   const [shiftLoadError, setShiftLoadError] = useState('');
   const [shiftRetryTick, setShiftRetryTick] = useState(0);
 
@@ -170,12 +528,18 @@ export default function AdminView({
 
   const [exporting, setExporting] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState(null);
+
   const [peopleQuery, setPeopleQuery] = useState('');
+  const [peopleRole, setPeopleRole] = useState('');
   const [peopleType, setPeopleType] = useState('');
+  const [peopleDepartment, setPeopleDepartment] = useState('');
+  const [peopleShifts, setPeopleShifts] = useState([]);
+
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const search = useDeferredValue(searchQuery.trim().toLowerCase());
+  const peopleSearch = useDeferredValue(peopleQuery.trim().toLowerCase());
   const hasDateFilter = Boolean(startDate || endDate);
 
   const closeDrawer = useCallback(() => setSelectedEmployeeId(null), []);
@@ -186,6 +550,7 @@ export default function AdminView({
   useEffect(() => {
     if (USE_MOCK) return;
     let active = true;
+    setShiftLoading(true);
 
     shiftApi
       .list()
@@ -205,6 +570,9 @@ export default function AdminView({
       .catch((err) => {
         if (!active) return;
         setShiftLoadError(err?.message || 'Gagal memuat master shift aktif.');
+      })
+      .finally(() => {
+        if (active) setShiftLoading(false);
       });
 
     return () => {
@@ -263,6 +631,13 @@ export default function AdminView({
     setRoleFilter(nextRole);
     if (nextRole === 'hr') {
       setSelectedType('');
+    }
+  };
+
+  const handlePeopleRoleChange = (nextRole) => {
+    setPeopleRole(nextRole);
+    if (nextRole === 'hr') {
+      setPeopleType('');
     }
   };
 
@@ -374,12 +749,14 @@ export default function AdminView({
   const shiftLookup = useMemo(() => {
     const byId = new Map();
     const byName = new Map();
+    const metaById = new Map();
 
     const register = (s) => {
       const key = getShiftFilterKey(s);
       if (!key) return;
       if (s.id !== null && s.id !== undefined && s.id !== '') {
         byId.set(String(s.id), key);
+        metaById.set(String(s.id), s);
       }
       const normName = normalizeShiftName(s.name);
       if (normName && !byName.has(normName)) {
@@ -390,18 +767,19 @@ export default function AdminView({
     shifts.normal.forEach(register);
     shifts.ramadhan.forEach(register);
 
-    return { byId, byName };
+    return { byId, byName, metaById };
   }, [shifts.normal, shifts.ramadhan]);
 
-  const resolveRecordShiftKey = useCallback(
-    (rec) => {
-      if (rec.shiftId !== null && rec.shiftId !== undefined && rec.shiftId !== '') {
-        const hit = shiftLookup.byId.get(String(rec.shiftId));
+  const resolveShiftKey = useCallback(
+    (shift) => {
+      if (!shift) return '';
+      if (shift.id !== null && shift.id !== undefined && shift.id !== '') {
+        const hit = shiftLookup.byId.get(String(shift.id));
         if (hit) return hit;
-        return `id:${rec.shiftId}`;
+        return `id:${shift.id}`;
       }
 
-      const normName = normalizeShiftName(rec.shiftName);
+      const normName = normalizeShiftName(shift.name);
       if (!normName) return '';
 
       const hitByName = shiftLookup.byName.get(normName);
@@ -410,6 +788,40 @@ export default function AdminView({
       return `name:${normName}`;
     },
     [shiftLookup]
+  );
+
+  const resolveRecordShiftKey = useCallback(
+    (rec) => resolveShiftKey({ id: rec.shiftId, name: rec.shiftName }),
+    [resolveShiftKey]
+  );
+
+  const resolveEmployeeCategoryShifts = useCallback(
+    (emp, category) => {
+      const { objects, rawIds } = getShiftObjectEntries(emp, category);
+      if (objects.length > 0) {
+        return {
+          keys: objects.map(resolveShiftKey).filter(Boolean),
+          searchText: objects
+            .map((s) => `${s.name || ''} ${s.code || ''}`)
+            .join(' '),
+        };
+      }
+      if (rawIds.length > 0) {
+        return {
+          keys: rawIds
+            .map((id) => shiftLookup.byId.get(id) || `id:${id}`)
+            .filter(Boolean),
+          searchText: rawIds
+            .map((id) => {
+              const meta = shiftLookup.metaById.get(id);
+              return meta ? `${meta.name || ''} ${meta.code || ''}` : '';
+            })
+            .join(' '),
+        };
+      }
+      return { keys: [], searchText: '' };
+    },
+    [resolveShiftKey, shiftLookup]
   );
 
   const pendingLeavesCount = useMemo(
@@ -477,27 +889,56 @@ export default function AdminView({
   }, [enrichedRecords]);
 
   const { shiftFilterGroups, shiftLabelMap } = useMemo(() => {
-    const labelMap = new Map([['__none__', 'Belum ada shift']]);
+    const labelMap = new Map();
 
-    const normal = shifts.normal.map((s) => {
+    const toItem = (s) => {
       const value = getShiftFilterKey(s);
       const label = formatShiftFilterLabel(s);
       labelMap.set(value, label);
-      return { value, label };
-    });
+      return {
+        value,
+        name: s.name || 'Shift',
+        code: s.code || '',
+        shiftIn: s.shiftIn || '',
+        shiftOut: s.shiftOut || '',
+        label,
+      };
+    };
 
-    const ramadhan = shifts.ramadhan.map((s) => {
-      const value = getShiftFilterKey(s);
-      const label = formatShiftFilterLabel(s);
-      labelMap.set(value, label);
-      return { value, label };
+    const groups = [];
+    const normalItems = shifts.normal.map(toItem);
+    if (normalItems.length > 0) {
+      groups.push({ label: 'Shift Normal', items: normalItems });
+    }
+
+    const ramadhanItems = shifts.ramadhan.map(toItem);
+    if (ramadhanItems.length > 0) {
+      groups.push({ label: 'Shift Ramadhan', items: ramadhanItems });
+    }
+
+    labelMap.set('__none__', 'Belum ada shift');
+    groups.push({
+      label: 'Status',
+      items: [
+        {
+          value: '__none__',
+          name: 'Belum ada shift',
+          code: '',
+          shiftIn: '',
+          shiftOut: '',
+          label: 'Belum ada shift',
+          hint: 'Log presensi tanpa data shift',
+        },
+      ],
     });
 
     return {
-      shiftFilterGroups: { normal, ramadhan },
+      shiftFilterGroups: groups,
       shiftLabelMap: labelMap,
     };
   }, [shifts.normal, shifts.ramadhan]);
+
+  const shiftFilterSet = useMemo(() => new Set(shiftFilters), [shiftFilters]);
 
   const filteredRecords = useMemo(
     () =>
@@ -530,13 +971,14 @@ export default function AdminView({
               : department === departmentFilter);
 
           const matchShift =
-            !shiftFilter ||
-            (shiftFilter === '__none__' ? !shiftKey : shiftKey === shiftFilter);
+            shiftFilterSet.size === 0 ||
+            (shiftFilterSet.has('__none__') && !shiftKey) ||
+            (Boolean(shiftKey) && shiftFilterSet.has(shiftKey));
 
           return matchSearch && matchRole && matchType && matchDepartment && matchShift;
         })
         .map((item) => item.rec),
-    [enrichedRecords, search, roleFilter, selectedType, departmentFilter, shiftFilter]
+    [enrichedRecords, search, roleFilter, selectedType, departmentFilter, shiftFilterSet]
   );
 
   const dateRangeLabel = useMemo(() => {
@@ -550,14 +992,177 @@ export default function AdminView({
     return '';
   }, [startDate, endDate]);
 
-  const filteredPeople = useMemo(() => {
-    const q = peopleQuery.trim().toLowerCase();
-    return employees.filter(
-      (e) =>
-        (!q || e.name.toLowerCase().includes(q) || e.employeeNo.toLowerCase().includes(q)) &&
-        (!peopleType || e.employmentType === peopleType)
-    );
-  }, [employees, peopleQuery, peopleType]);
+  // Enrichment & filter Peserta Directory (seragam dengan Account Settings)
+  const enrichedPeople = useMemo(
+    () =>
+      employees.map((emp) => {
+        const rawRole = emp?.role || '';
+        const role = rawRole ? String(rawRole).trim().toLowerCase() : '';
+        const employmentType =
+          role === 'hr' ? '' : String(emp?.employmentType || '').trim();
+        const department = String(emp?.department || '').trim();
+        const email = String(emp?.email || '').trim();
+        const position = String(emp?.position || '').trim();
+        const normal = resolveEmployeeCategoryShifts(emp, 'normal');
+        const ramadhan = resolveEmployeeCategoryShifts(emp, 'ramadhan');
+
+        return {
+          emp,
+          role,
+          employmentType,
+          department,
+          email,
+          position,
+          normalKeys: normal.keys,
+          ramadhanKeys: ramadhan.keys,
+          shiftSearchText: `${normal.searchText} ${ramadhan.searchText}`.trim(),
+        };
+      }),
+    [employees, resolveEmployeeCategoryShifts]
+  );
+
+  const hasUnlinkedPeopleRole = useMemo(
+    () => enrichedPeople.some((item) => !item.role),
+    [enrichedPeople]
+  );
+
+  const peopleEmploymentTypeOptions = useMemo(() => {
+    const list = [...EMPLOYMENT_TYPES];
+    const existing = new Set(list);
+
+    for (const item of enrichedPeople) {
+      if (item.role === 'hr') continue;
+      if (item.employmentType && !existing.has(item.employmentType)) {
+        existing.add(item.employmentType);
+        list.push(item.employmentType);
+      }
+    }
+
+    return list;
+  }, [enrichedPeople]);
+
+  const peopleShiftFilterGroups = useMemo(() => {
+    const toItem = (s) => ({
+      value: getShiftFilterKey(s),
+      name: s.name || 'Shift',
+      code: s.code || '',
+      shiftIn: s.shiftIn || '',
+      shiftOut: s.shiftOut || '',
+      label: formatShiftFilterLabel(s),
+    });
+
+    const groups = [];
+    const normalItems = shifts.normal.map(toItem);
+    if (normalItems.length > 0) {
+      groups.push({ label: 'Shift Normal', items: normalItems });
+    }
+
+    const ramadhanItems = shifts.ramadhan.map(toItem);
+    if (ramadhanItems.length > 0) {
+      groups.push({ label: 'Shift Ramadhan', items: ramadhanItems });
+    }
+
+    groups.push({
+      label: 'Status',
+      items: [
+        {
+          value: '__none__',
+          name: 'Belum dipilih',
+          code: '',
+          shiftIn: '',
+          shiftOut: '',
+          label: 'Belum dipilih',
+          hint: 'Belum memiliki shift normal & Ramadhan',
+        },
+        {
+          value: '__no_ramadhan__',
+          name: 'Ramadhan belum dipilih',
+          code: '',
+          shiftIn: '',
+          shiftOut: '',
+          label: 'Ramadhan belum dipilih',
+          hint: 'Belum memiliki shift Ramadhan',
+        },
+      ],
+    });
+
+    return groups;
+  }, [shifts.normal, shifts.ramadhan]);
+
+  const peopleShiftFilterSet = useMemo(() => new Set(peopleShifts), [peopleShifts]);
+
+  const filteredPeople = useMemo(
+    () =>
+      enrichedPeople
+        .filter(
+          ({
+            emp,
+            role,
+            employmentType,
+            department,
+            email,
+            position,
+            normalKeys,
+            ramadhanKeys,
+            shiftSearchText,
+          }) => {
+            const matchText =
+              !peopleSearch ||
+              (emp.name || '').toLowerCase().includes(peopleSearch) ||
+              (emp.employeeNo || '').toLowerCase().includes(peopleSearch) ||
+              email.toLowerCase().includes(peopleSearch) ||
+              position.toLowerCase().includes(peopleSearch) ||
+              department.toLowerCase().includes(peopleSearch) ||
+              employmentType.toLowerCase().includes(peopleSearch) ||
+              shiftSearchText.toLowerCase().includes(peopleSearch);
+
+            const matchRole =
+              !peopleRole || (peopleRole === '__none__' ? !role : role === peopleRole);
+
+            const matchType =
+              !peopleType ||
+              peopleRole === 'hr' ||
+              (peopleType === '__none__'
+                ? role !== 'hr' && !employmentType
+                : role !== 'hr' && employmentType === peopleType);
+
+            const matchDepartment =
+              !peopleDepartment ||
+              (peopleDepartment === '__none__'
+                ? !department
+                : department === peopleDepartment);
+
+            const allShiftKeys = [...normalKeys, ...ramadhanKeys];
+            const matchShift =
+              peopleShiftFilterSet.size === 0 ||
+              (peopleShiftFilterSet.has('__none__') &&
+                normalKeys.length === 0 &&
+                ramadhanKeys.length === 0) ||
+              (peopleShiftFilterSet.has('__no_ramadhan__') &&
+                ramadhanKeys.length === 0) ||
+              allShiftKeys.some((key) => peopleShiftFilterSet.has(key));
+
+            return matchText && matchRole && matchType && matchDepartment && matchShift;
+          }
+        )
+        .map((item) => item.emp),
+    [
+      enrichedPeople,
+      peopleSearch,
+      peopleRole,
+      peopleType,
+      peopleDepartment,
+      peopleShiftFilterSet,
+    ]
+  );
+
+  const hasPeopleFilters = Boolean(
+    peopleQuery.trim() ||
+      peopleRole ||
+      peopleType ||
+      peopleDepartment ||
+      peopleShifts.length > 0
+  );
 
   const selectedEmployee = useMemo(
     () => employees.find((e) => e.id === selectedEmployeeId) || null,
@@ -598,7 +1203,7 @@ export default function AdminView({
       roleFilter ||
       selectedType ||
       departmentFilter ||
-      shiftFilter ||
+      shiftFilters.length > 0 ||
       startDate ||
       endDate
   );
@@ -630,8 +1235,9 @@ export default function AdminView({
           `Dept: ${departmentFilter === '__none__' ? 'Belum dipilih' : departmentFilter}`
         );
       }
-      if (shiftFilter) {
-        filterParts.push(`Shift: ${shiftLabelMap.get(shiftFilter) || shiftFilter}`);
+      if (shiftFilters.length > 0) {
+        const labels = shiftFilters.map((key) => shiftLabelMap.get(key) || key);
+        filterParts.push(`Shift: ${labels.join(', ')}`);
       }
       if (searchQuery.trim()) {
         filterParts.push(`Pencarian: "${searchQuery.trim()}"`);
@@ -660,10 +1266,18 @@ export default function AdminView({
     setRoleFilter('');
     setSelectedType('');
     setDepartmentFilter('');
-    setShiftFilter('');
+    setShiftFilters([]);
     setStartDate('');
     setEndDate('');
     setReportError('');
+  };
+
+  const resetPeopleFilters = () => {
+    setPeopleQuery('');
+    setPeopleRole('');
+    setPeopleType('');
+    setPeopleDepartment('');
+    setPeopleShifts([]);
   };
 
   const typeCount = (t) => employees.filter((e) => e.employmentType === t).length;
@@ -795,12 +1409,12 @@ export default function AdminView({
                 placeholder="Cari nama, nomor peserta, email, posisi, department, atau shift..."
               />
 
-              {/* Baris 2: 4 Filter (Role, Tipe Peserta, Department, Shift) */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {/* Baris 2: 4 Filter (Role, Tipe Peserta, Department, Shift Multi-Combobox) */}
+              <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label
                     htmlFor="report-role"
-                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                    className="mb-1 flex h-4 items-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
                     Role
                   </label>
@@ -822,7 +1436,7 @@ export default function AdminView({
                 <div>
                   <label
                     htmlFor="report-type"
-                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                    className="mb-1 flex h-4 items-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
                     Tipe Peserta
                   </label>
@@ -852,7 +1466,7 @@ export default function AdminView({
                 <div>
                   <label
                     htmlFor="report-department"
-                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                    className="mb-1 flex h-4 items-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
                     Department
                   </label>
@@ -876,43 +1490,17 @@ export default function AdminView({
                   </select>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="report-shift"
-                    className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
-                  >
-                    Shift
-                  </label>
-                  <select
-                    id="report-shift"
-                    value={shiftFilter}
-                    onChange={(e) => setShiftFilter(e.target.value)}
-                    className={`${inputCls} w-full`}
-                  >
-                    <option value="">Semua shift</option>
-                    {shiftFilterGroups.normal.length > 0 && (
-                      <optgroup label="Shift Normal">
-                        {shiftFilterGroups.normal.map((item) => (
-                          <option key={item.value} value={item.value}>
-                            {item.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {shiftFilterGroups.ramadhan.length > 0 && (
-                      <optgroup label="Shift Ramadhan">
-                        {shiftFilterGroups.ramadhan.map((item) => (
-                          <option key={item.value} value={item.value}>
-                            {item.label}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    <optgroup label="Status">
-                      <option value="__none__">Belum ada shift</option>
-                    </optgroup>
-                  </select>
-                </div>
+                <ShiftFilterCombobox
+                  id="report-shift"
+                  label="Shift"
+                  groups={shiftFilterGroups}
+                  selectedValues={shiftFilters}
+                  onChange={setShiftFilters}
+                  placeholder="Semua shift"
+                  loading={shiftLoading}
+                  loadError={shiftLoadError}
+                  onRetry={() => setShiftRetryTick((t) => t + 1)}
+                />
               </div>
 
               {/* Baris 3: Rentang Tanggal (backend) + Tombol Reset */}
@@ -998,19 +1586,151 @@ export default function AdminView({
               title="Peserta Directory"
               description={`${employees.length} peserta · ${typeCount('Outsourcing')} Outsourcing · ${typeCount('Magang')} Magang · ${typeCount('Driver')} Driver`}
             />
+
+            {shiftLoadError && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
+                <span>Daftar master shift belum bisa dimuat: {shiftLoadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setShiftRetryTick((t) => t + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Muat Ulang
+                </button>
+              </div>
+            )}
+
+            {/* Search & Filter (seragam dengan Account Settings) */}
             <div
               role="search"
-              className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+              className="mb-4 space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
+              {/* Baris 1: Search full width */}
               <SearchField
                 id="people-search"
-                label="Cari nama atau nomor peserta"
+                label="Cari nama, nomor peserta, email, posisi, department, tipe, atau shift"
                 value={peopleQuery}
                 onChange={setPeopleQuery}
-                placeholder="Cari nama atau nomor peserta..."
+                placeholder="Cari nama, nomor peserta, email, posisi, department, tipe, atau shift..."
               />
-              <TypeSelect id="people-type" value={peopleType} onChange={setPeopleType} />
+
+              {/* Baris 2: 4 Filter + Tombol Reset */}
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+                <div className="grid flex-1 grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {/* 1. Filter Role */}
+                  <div>
+                    <label
+                      htmlFor="people-role"
+                      className="mb-1 flex h-4 items-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                    >
+                      Role
+                    </label>
+                    <select
+                      id="people-role"
+                      value={peopleRole}
+                      onChange={(e) => handlePeopleRoleChange(e.target.value)}
+                      className={`${inputCls} w-full`}
+                    >
+                      <option value="">Semua role</option>
+                      <option value="hr">HR Administrator</option>
+                      <option value="peserta">Peserta</option>
+                      {hasUnlinkedPeopleRole && (
+                        <option value="__none__">Belum terhubung akun</option>
+                      )}
+                    </select>
+                  </div>
+
+                  {/* 2. Filter Tipe Peserta */}
+                  <div>
+                    <label
+                      htmlFor="people-type"
+                      className="mb-1 flex h-4 items-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                    >
+                      Tipe Peserta
+                    </label>
+                    <select
+                      id="people-type"
+                      value={peopleRole === 'hr' ? '' : peopleType}
+                      onChange={(e) => setPeopleType(e.target.value)}
+                      disabled={peopleRole === 'hr'}
+                      className={`${inputCls} w-full disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:hover:border-slate-300`}
+                    >
+                      <option value="">
+                        {peopleRole === 'hr' ? 'Tidak berlaku (HR)' : 'Semua tipe peserta'}
+                      </option>
+                      {peopleRole !== 'hr' && (
+                        <>
+                          {peopleEmploymentTypeOptions.map((type) => (
+                            <option key={type} value={type}>
+                              {type}
+                            </option>
+                          ))}
+                          <option value="__none__">Belum diatur</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  {/* 3. Filter Department */}
+                  <div>
+                    <label
+                      htmlFor="people-department"
+                      className="mb-1 flex h-4 items-center text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+                    >
+                      Department
+                    </label>
+                    <select
+                      id="people-department"
+                      value={peopleDepartment}
+                      onChange={(e) => setPeopleDepartment(e.target.value)}
+                      className={`${inputCls} w-full`}
+                    >
+                      <option value="">Semua department</option>
+                      <optgroup label="Departemen Standar">
+                        {DEPARTMENTS.map((dept) => (
+                          <option key={dept} value={dept}>
+                            {dept}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Status">
+                        <option value="__none__">Belum dipilih</option>
+                      </optgroup>
+                    </select>
+                  </div>
+
+                  {/* 4. Filter Shift (Multiple Combobox) */}
+                  <ShiftFilterCombobox
+                    id="people-shift"
+                    label="Shift"
+                    groups={peopleShiftFilterGroups}
+                    selectedValues={peopleShifts}
+                    onChange={setPeopleShifts}
+                    placeholder="Semua shift"
+                    loading={shiftLoading}
+                    loadError={shiftLoadError}
+                    onRetry={() => setShiftRetryTick((t) => t + 1)}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={resetPeopleFilters}
+                  disabled={!hasPeopleFilters}
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45 lg:mt-5 lg:w-auto"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  Reset
+                </button>
+              </div>
             </div>
+
+            <p className="mb-2.5 text-sm text-slate-600" aria-live="polite">
+              Showing <span className="font-semibold text-brand-900">{filteredPeople.length}</span> of{' '}
+              {employees.length} peserta.
+            </p>
+
             <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
               <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
                 <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-600">
@@ -1022,7 +1742,7 @@ export default function AdminView({
                       Type
                     </th>
                     <th scope="col" className="px-4 py-3 font-semibold">
-                      Position
+                      Role
                     </th>
                     <th scope="col" className="px-4 py-3 font-semibold">
                       Department
@@ -1039,7 +1759,7 @@ export default function AdminView({
                   {filteredPeople.length === 0 && (
                     <tr>
                       <td colSpan={6} className="px-4 py-10 text-center text-slate-600">
-                        Tidak ada peserta yang cocok dengan pencarian.
+                        Tidak ada peserta yang cocok dengan pencarian atau filter.
                       </td>
                     </tr>
                   )}
@@ -1070,7 +1790,9 @@ export default function AdminView({
                       <td className="whitespace-nowrap px-4 py-3">
                         <StatusBadge status={emp.employmentType} />
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">{emp.position}</td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <RoleBadge role={emp.role} />
+                      </td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-700">{emp.department}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-700">
                         {emp.shiftName}{' '}

@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
 import { OFFICE_COORDS } from '../../utils/geofenceUtils';
 import { authApi } from '../../services/api';
 
@@ -29,8 +28,12 @@ export default function LoginPage({ onLoggedIn }) {
     <div className="flex min-h-screen items-center justify-center bg-brand-900 px-4">
       <form onSubmit={submit} className="w-full max-w-sm rounded-xl bg-white p-6 shadow-lg">
         <div className="mb-5 flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent-500/20 text-accent-600">
-            <ShieldCheck className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+            <img
+              src="/images/logo_yahata.jpeg"
+              alt="Logo PT Yahata Fastener Indonesia"
+              className="h-full w-full object-contain"
+            />
           </div>
           <div>
             <h1 className="text-lg font-semibold leading-tight text-brand-900">
