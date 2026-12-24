@@ -179,7 +179,7 @@ export default function OvertimeApprovals({ onRefreshRecords, onShowToast }) {
         description={
           USE_MOCK
             ? 'Available in API mode only (VITE_USE_MOCK=false).'
-            : "Approved overtime is added to that day's attendance; rejecting removes it and requires a feedback note."
+            : "Jam lembur yang disetujui akan ditambahkan ke catatan kehadiran harian. Penolakan akan menghapus data lembur dan memerlukan catatan."
         }
       >
         {!USE_MOCK && (

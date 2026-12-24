@@ -3,9 +3,9 @@ import { CalendarOff, Loader2, Paperclip, Upload, X } from 'lucide-react';
 import { formatDateISO } from '../../utils/timeUtils';
 
 const LEAVE_TYPES = [
-  { value: 'Izin', label: 'Izin', desc: 'Keperluan pribadi/mendesak' },
-  { value: 'Sakit', label: 'Sakit', desc: 'Kendala kesehatan' },
-  { value: 'Cuti', label: 'Cuti', desc: 'Cuti tahunan/resmi' },
+  { value: 'Izin', label: 'Izin',},
+  { value: 'Sakit', label: 'Sakit'},
+  { value: 'Cuti', label: 'Cuti'},
 ];
 
 const MAX_FILE_BYTES = 500 * 1024; // 500 KB (selaras dengan max:500 di Laravel)
@@ -117,7 +117,7 @@ async function compressImageToLimit(file, maxBytes) {
   }
 
   throw new Error(
-    'Gambar tidak dapat diperkecil di bawah 500 KB. Coba potong bagian yang tidak perlu atau pilih file lain.'
+    'Gambar tidak dapat diproses. Coba potong bagian yang tidak perlu atau pilih file lain.'
   );
 }
 
@@ -333,9 +333,8 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
             </span>
             <div>
               <h3 id="leave-modal-title" className="text-base font-bold text-brand-900">
-                Ajukan Izin
+                Pengajuan Izin
               </h3>
-              <p className="text-xs text-slate-500">Izin, Sakit, atau Cuti</p>
             </div>
           </div>
           <button
@@ -455,12 +454,9 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
             >
               Lampiran Bukti{' '}
               <span className="text-xs font-normal text-slate-500">
-                (opsional · JPG/PNG/PDF, maks 500 KB)
+                (opsional · JPG/PNG/PDF)
               </span>
             </label>
-            <p className="mb-2 text-[11px] text-slate-500">
-              Foto JPG/PNG di atas 500 KB akan dikompres otomatis sebelum dikirim.
-            </p>
             {leaveType === 'Sakit' && (
               <p className="mb-2 text-xs text-purple-700">
                 Disarankan melampirkan surat keterangan dokter jika tersedia.
@@ -482,7 +478,7 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-accent-300 bg-accent-50/60 px-4 py-3 text-sm font-medium text-accent-700"
               >
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Mengompres gambar agar ≤ 500 KB…
+                Mengompres gambar…
               </div>
             ) : !attachment ? (
               <button
@@ -507,7 +503,7 @@ export default function LeaveRequestModal({ isOpen, onClose, onSubmit }) {
                           <span className="font-medium text-emerald-700">
                             {formatFileSize(compressionInfo.compressedSize)}
                           </span>{' '}
-                          (dikompres otomatis dari {formatFileSize(compressionInfo.originalSize)})
+                          (berhasil diunggah)
                         </>
                       ) : (
                         formatFileSize(attachment.size)

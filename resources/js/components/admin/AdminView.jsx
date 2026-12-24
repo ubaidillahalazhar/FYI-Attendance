@@ -684,7 +684,7 @@ export default function AdminView({
           <>
             <PageHeader
               title="Attendance Report"
-              description="Geofenced attendance, shift compliance, leave, and overtime logs."
+              description="Tinjau absensi harian, jadwal kerja, pengajuan cuti, dan jam lembur."
             >
               <button
                 type="button"
@@ -697,7 +697,7 @@ export default function AdminView({
                 ) : (
                   <Download className="h-4 w-4" aria-hidden="true" />
                 )}
-                {exporting ? 'Exporting...' : `Export to Excel (${filteredRecords.length})`}
+                {exporting ? 'Exporting...' : `Export to Excel`}
               </button>
             </PageHeader>
 
@@ -970,16 +970,16 @@ export default function AdminView({
             </div>
 
             <p className="mb-2.5 text-sm text-slate-600" aria-live="polite">
-              Showing{' '}
+              Menampilkan{' '}
               <span className="font-semibold text-brand-900">{filteredRecords.length}</span> of{' '}
-              {baseReportRecords.length} records
+              {baseReportRecords.length} data
               {dateRangeLabel && (
                 <>
                   {' '}
                   <span className="font-medium text-slate-700">({dateRangeLabel})</span>
                 </>
               )}
-              . Click a name to open the 1-month history.
+              . Klik nama untuk membuka riwayat 1 bulan.
             </p>
 
             <AttendanceTable

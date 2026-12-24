@@ -10,7 +10,6 @@ import {
   Trash2,
   X,
   KeyRound,
-  ShieldCheck,
   Hash,
   ChevronDown,
   RefreshCw,
@@ -137,11 +136,6 @@ const INITIAL_FORM = {
   department: '',
   shiftIds: [],
   ramadhanShiftIds: [],
-};
-
-const ROLE_LABELS = {
-  hr: 'HR Administrator',
-  peserta: 'Peserta',
 };
 
 const inputCls =
@@ -1318,20 +1312,19 @@ export default function AccountSettings({ employees = [], onRefreshEmployees }) 
               <th scope="col" className="px-4 py-3 font-semibold">Dept &amp; Shift</th>
               <th scope="col" className="px-4 py-3 font-semibold">Email</th>
               <th scope="col" className="px-4 py-3 font-semibold">Password</th>
-              <th scope="col" className="px-4 py-3 font-semibold">Role</th>
               <th scope="col" className="px-4 py-3 text-right font-semibold">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {loading ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
                   Memuat daftar akun...
                 </td>
               </tr>
             ) : filteredAccounts.length === 0 ? (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-slate-600">
+                <td colSpan={6} className="px-4 py-10 text-center text-slate-600">
                   Tidak ada akun terdaftar yang cocok dengan pencarian atau filter.
                 </td>
               </tr>
@@ -1439,22 +1432,9 @@ export default function AccountSettings({ employees = [], onRefreshEmployees }) 
                         </div>
                       ) : (
                         <span className="text-xs italic text-slate-400">
-                          Terenkripsi (klik Edit untuk atur ulang)
+                          (klik Edit untuk atur ulang)
                         </span>
                       )}
-                    </td>
-
-                    <td className="whitespace-nowrap px-4 py-3">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          account.role === 'hr'
-                            ? 'bg-brand-50 text-brand-800'
-                            : 'bg-accent-50 text-accent-700'
-                        }`}
-                      >
-                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        {ROLE_LABELS[account.role] || account.role}
-                      </span>
                     </td>
 
                     <td className="whitespace-nowrap px-4 py-3 text-right">

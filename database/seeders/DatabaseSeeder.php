@@ -17,6 +17,7 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call(GeofenceZoneSeeder::class);
+        $this->call(ShiftSeeder::class);
 
         $regular = Shift::firstOrCreate(
             ['name' => 'Regular Office'],
